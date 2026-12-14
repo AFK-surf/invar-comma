@@ -1,0 +1,186 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Never cancel main runs: back-to-back merges must still save the warm caches.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # The Pion compiler the pinned invar revision is built with (see pion.toml).
+  PION_SHA: 57787cdf942f4b5ab0d79ca0a1523348301f7966
+
+jobs:
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # Every commit, so a pull request's own are looked over (scripts/check_hygiene.py --commits).
+          fetch-depth: 0
+
+      # Split restore + save: on a hit nothing of Pion is checked out or built.
+      - name: Restore Pion toolchain
+        id: pion-toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
+
+      - name: Install verified Pion release
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        run: bash scripts/ci-fetch-pion-prebuilt.sh linux-x86_64
+
+      # Only main saves caches, so pull requests never evict the default branch's warm entries.
+      - name: Save Pion toolchain (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-linux-x86_64-${{ env.PION_SHA }}
+
+      # Restore keys stay within the same PION_SHA so objects of another compiler are never mixed in.
+      - name: Restore Pion CAS and git dependencies
+        id: pion-cas
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: pion-cas-linux-x86_64-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/**/pion.toml', 'packages/**/*.pion') }}
+          restore-keys: |
+            pion-cas-linux-x86_64-${{ env.PION_SHA }}-
+
+      - name: Run workspace gates
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          export PIONC="$HOME/.cache/pion-toolchain/pionc"
+          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
+          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
+          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
+          # The one list of gates (scripts/gates.sh), as anyone runs it before pushing; on a pull request its commits
+          # are looked over too (no tool or machine names, every author and co-author a person).
+          if [ "$EVENT" = pull_request ]; then
+            bash scripts/gates.sh --commits origin/main
+          else
+            bash scripts/gates.sh
+          fi
+
+      - name: Prune Pion CAS before saving
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$HOME/.cache/pion/cas/bin"
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache prune --git-max-mb 256 || true
+
+      - name: Save Pion CAS and git dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job linux duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::linux took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  macos:
+    name: macOS ARM64
+    runs-on: macos-15
+    timeout-minutes: 3
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Split restore + save: on a hit nothing of Pion is checked out or built.
+      - name: Restore Pion toolchain
+        id: pion-toolchain
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-darwin-arm64-${{ env.PION_SHA }}
+
+      - name: Install verified Pion release
+        if: steps.pion-toolchain.outputs.cache-hit != 'true'
+        run: bash scripts/ci-fetch-pion-prebuilt.sh darwin-arm64
+
+      # Only main saves caches, so pull requests never evict the default branch's warm entries.
+      - name: Save Pion toolchain (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion-toolchain
+          key: pion-toolchain-darwin-arm64-${{ env.PION_SHA }}
+
+      # Restore keys stay within the same PION_SHA so objects of another compiler are never mixed in.
+      - name: Restore Pion CAS and git dependencies
+        id: pion-cas
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: pion-cas-darwin-arm64-${{ env.PION_SHA }}-${{ hashFiles('pion.toml', 'pion.lock', 'packages/**/pion.toml', 'packages/**/*.pion') }}
+          restore-keys: |
+            pion-cas-darwin-arm64-${{ env.PION_SHA }}-
+
+      - name: Run workspace gates
+        run: |
+          set -euo pipefail
+          export PIONC="$HOME/.cache/pion-toolchain/pionc"
+          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
+          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
+          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
+          bash scripts/gates.sh
+
+      - name: Prune Pion CAS before saving
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        run: |
+          rm -rf "$HOME/.cache/pion/cas/bin"
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache prune --git-max-mb 256 || true
+
+      - name: Save Pion CAS and git dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pion/cas
+          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job macos duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::macos took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  # Org-wide static CI policy gate (pinned linter, 3-minute ceiling, no pull-request cache saves).
+  ci-policy:
+    name: CI policy
+    uses: AFK-surf/pion/.github/workflows/reusable-ci-policy.yml@38caa7f2d9f37575ba2c9fc0bd6abe768ee045cd
+    with:
+      policy-ref: 38caa7f2d9f37575ba2c9fc0bd6abe768ee045cd
+      forbid-pr-cache-save: true
+      max-timeout: 3

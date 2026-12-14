@@ -1,0 +1,732 @@
+// Comma's look as the window's tree reads it: light or dark, the theme sample (Theme Studio), the colours of both
+// (comma_tokens, made from clients/packages/ui/src/tokens), type roles as words, curves, colour arithmetic, and
+// Comma's shadows with every layer (effects.ts) drawn under a part's face.
+
+import "comma_tokens"
+import "hostapi"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+fn broadcast_signal[T : Eq](v : T) -> signals::Signal[T] {
+  let s = signals::signal(v)
+  s.set_broadcast(true)
+  s
+}
+
+// (said by the app as it starts and as the person changes it: None follows the window)
+let dark_said : signals::Signal[Option[Bool]] = broadcast_signal(None)
+
+// (the theme sample the person picked in Theme Studio: None the default)
+let theme_said : signals::Signal[Option[comma_tokens::Theme]] = broadcast_signal(None)
+
+// (pointerCursors preference: false matches native desktop apps (Arrow on buttons), true uses Hand on buttons)
+let pointer_cursors_said : signals::Signal[Bool] = broadcast_signal(false)
+
+///|
+/// Default Appearance `windowTranslucency` preference (commaAppearance.tsx: enabled on supported desktops).
+pub let window_translucency_default : Bool = true
+
+///|
+/// Default Appearance `windowTransparency` preference (commaAppearance.tsx: 50% material show-through).
+pub let window_transparency_default : Int = 50
+
+let window_translucency_said : signals::Signal[Bool] = broadcast_signal(window_translucency_default)
+let window_transparency_said : signals::Signal[Int] = broadcast_signal(window_transparency_default)
+let window_acrylic_contrast_said : signals::Signal[Bool] = broadcast_signal(false)
+
+///|
+/// Toggle the shell's translucent window ground tint (Appearance > Window translucency).
+pub fn set_window_translucency(on : Bool) -> Unit {
+  window_translucency_said.set(on)
+}
+
+///|
+/// Current `windowTranslucency` preference.
+pub fn window_translucency() -> Bool {
+  window_translucency_said.get()
+}
+
+///|
+/// Set how much of the native system backdrop material shows through `bg_window` (`0..100`, default `50`).
+pub fn set_window_transparency(pct : Int) -> Unit {
+  let clamped = if pct < 0 { 0 } else if pct > 100 { 100 } else { pct }
+  window_transparency_said.set(clamped)
+}
+
+///|
+/// Current `windowTransparency` percentage (`0..100`).
+pub fn window_transparency() -> Int {
+  window_transparency_said.get()
+}
+
+///|
+/// Enable Windows Acrylic contrast boost on window bar & left rail icons/labels (window-chrome.css).
+pub fn set_window_acrylic_contrast(on : Bool) -> Unit {
+  window_acrylic_contrast_said.set(on)
+}
+
+///|
+/// Whether the current host supports native window backdrop materials AND the user left translucency enabled.
+pub fn window_translucency_active() -> Bool {
+  let on = window_translucency_said.get()
+  hostapi::window_backdrop_supported() && on
+}
+
+///|
+/// Whether the shell is actually showing the native backdrop material through `bg_window` right now (supported,
+/// enabled, Comma's effective dark/light theme agrees with the OS appearance, and transparency > 0).
+pub fn window_translucency_translucent_now() -> Bool {
+  let active = window_translucency_active()
+  let dark_match = is_dark() == ui::system_dark_now()
+  let pct = window_transparency_said.get()
+  active && dark_match && pct > 0
+}
+
+///|
+/// Whether Windows Acrylic contrast boost applies to shell icons and rail labels right now.
+pub fn window_acrylic_active() -> Bool {
+  let acrylic = window_acrylic_contrast_said.get()
+  let translucent = window_translucency_translucent_now()
+  acrylic && translucent
+}
+
+///|
+/// Shell window ground color (window-chrome.css): translucent `bg_window` at `(100 - windowTransparency)%` when
+/// native backdrop is active and Comma's theme agrees with the OS appearance; opaque `bg_window` otherwise.
+pub fn window_ground() -> Int64 {
+  let bg = colors().bg_window
+  if !window_translucency_active() || is_dark() != ui::system_dark_now() {
+    return bg
+  }
+  let pct = window_transparency_said.get()
+  if pct >= 100 {
+    0L
+  } else if pct <= 0 {
+    bg
+  } else {
+    alpha(bg, 1.0 - pct.to_double() / 100.0)
+  }
+}
+
+///|
+/// Whether buttons and interactive controls show the pointing hand cursor (Settings > Appearance > Pointer cursors).
+pub fn set_pointer_cursors(on : Bool) -> Unit {
+  pointer_cursors_said.set(on)
+}
+
+///|
+/// Current `pointerCursors` preference.
+pub fn pointer_cursors() -> Bool {
+  pointer_cursors_said.get()
+}
+
+///|
+/// Native cursor for a general interactive control (button, tab, toggle, menu item): `NotAllowed` when disabled,
+/// `Hand` when `pointerCursors` is enabled, else `Arrow` (matching desktop native conventions & React `pointerCursors`).
+pub fn interactive_cursor(disabled~ : () -> Bool = fn() { false }) -> Option[view::Cursor] {
+  if disabled() {
+    Some(view::Cursor::NotAllowed)
+  } else if pointer_cursors_said.get() {
+    Some(view::Cursor::Hand)
+  } else {
+    Some(view::Cursor::Arrow)
+  }
+}
+
+///|
+/// Native cursor for hyperlinks and link-styled controls: `NotAllowed` when disabled, else `Hand`.
+pub fn link_cursor(disabled~ : () -> Bool = fn() { false }) -> Option[view::Cursor] {
+  if disabled() { Some(view::Cursor::NotAllowed) } else { Some(view::Cursor::Hand) }
+}
+
+///|
+/// Overlay that reports `NotAllowed` cursor while `disabled()` is true, even on `headless` controls whose own
+/// `on_press` prevents `Tree::points_over` from selecting them directly.
+/// Lazily mounted on first `disabled() == true` so enabled controls incur zero `over(true)` / `place_absolute` layout cost.
+pub fn disabled_cursor_overlay(parent : view::View, disabled : () -> Bool) -> Unit {
+  let mounted = signals::ref_new(false)
+  let mount = fn() -> Unit {
+    if !mounted.v {
+      mounted.v = true
+      let _ = parent.box(fn(o : view::View) -> Unit {
+        let _ = o.over(view::Live::Is(true)).points(view::Live::By(disabled)).cursor(view::Live::Is(Some(view::Cursor::NotAllowed)))
+      })
+    }
+  }
+  if signals::untracked(disabled) {
+    mount()
+  } else {
+    parent.reacts(disabled, fn(on : Bool) -> Unit {
+      if on {
+        mount()
+      }
+    }, at_start=false)
+  }
+}
+
+///|
+/// Light or dark from now on (None: as the window is).
+pub fn set_dark(dark : Option[Bool]) -> Unit {
+  dark_said.set(dark)
+}
+
+///|
+/// The app's explicit light/dark override (None when following the system's appearance).
+pub fn dark_override() -> Option[Bool] {
+  dark_said.get()
+}
+
+///|
+/// The theme sample from now on (None: Comma's default, the light grey 500's hue).
+pub fn set_theme(t : Option[comma_tokens::Theme]) -> Unit {
+  theme_said.set(t)
+}
+
+///|
+/// Whether what is drawn now is drawn dark: the app's say, else the window's.
+pub fn is_dark() -> Bool {
+  match dark_said.get() {
+    Some(d) => d
+    None => ui::tree_theme().dark
+  }
+}
+
+///|
+/// Comma's colours as a node is drawn now (light or dark, the theme sample), read where they are drawn so they follow.
+pub fn colors() -> comma_tokens::Colors {
+  colors_at(is_dark())
+}
+
+///|
+/// Comma's dark colours whatever the window is (the theme sample picked): for a part on a ground dark in every theme
+/// (`data-theme="Dark mode"` over a media preview's dark overlay).
+pub fn dark_colors() -> comma_tokens::Colors {
+  colors_at(true)
+}
+
+// (Comma's colours light or dark (`d`): the theme sample picked, else the browser's seeds; the components and the
+// framework's own theme (`ui_theme`) both read them)
+fn colors_at(d : Bool) -> comma_tokens::Colors {
+  match theme_said.get() {
+    None => if d { seeded_dark } else { seeded_light }
+    Some(t) => comma_tokens::colors_for(d, t)
+  }
+}
+
+// (the theme seeds a browser draws Comma's neutrals with when no sample is picked, packages/app commaAppearance.tsx
+// `resolveCommaThemeSeed`: light is the "default" preference, the light grey 500's hue at chroma 0, so its greys are
+// neutral; dark is the "dark" preference, the dark grey 500's own hue and chroma gain; both at the neutral lightness)
+fn seed_of(grey500 : Int64, chroma~ : Bool) -> comma_tokens::Theme {
+  let t = comma_tokens::theme_from(grey500)
+  comma_tokens::Theme::{ h: t.h, c: if chroma { t.c } else { 0.0 }, l: comma_tokens::theme_lightness_neutral }
+}
+
+// (the raw Figma gray-500 seeds from grays.ts, matching commaAppearance.tsx `neutralLightRef` / `neutralDarkRef`:
+// light #7F8286, dark #7E8187 — before CSS relative-color retinting shifts the palette constant)
+let gray_light_500_raw : Int64 = 0x7F8286FFL
+
+let gray_dark_500_raw : Int64 = 0x7E8187FFL
+
+let seeded_light : comma_tokens::Colors = comma_tokens::colors_for(false, seed_of(gray_light_500_raw, chroma=false))
+
+let seeded_dark : comma_tokens::Colors = comma_tokens::colors_for(true, seed_of(gray_dark_500_raw, chroma=true))
+
+///|
+/// The theme sample drawn now (`set_theme`'s): None while Comma's default seeds draw it.
+pub fn theme_sample() -> Option[comma_tokens::Theme] {
+  theme_said.get()
+}
+
+// (the theme picker's presets, commaAppearance.tsx: `commaSignalHex` #0C55FF seeds the Signal pair; a grey whose
+// chroma is nil takes the Signal hue (`safeHue`); the light and dark seeds are the greys 500 at the neutral lightness,
+// `grayChromaGain` the larger of their two gains)
+let signal_hue : Double = comma_tokens::rgb_oklch(0x0C55FFFFL).2
+
+fn preset_seed(grey500 : Int64) -> comma_tokens::Theme {
+  let (_, c, h) = comma_tokens::rgb_oklch(grey500)
+  let t = comma_tokens::theme_from(grey500)
+  comma_tokens::Theme::{ h: if c < 0.0000001 { signal_hue } else { h }, c: t.c, l: comma_tokens::theme_lightness_neutral }
+}
+
+let light_seed : comma_tokens::Theme = preset_seed(gray_light_500_raw)
+
+fn larger(a : Double, b : Double) -> Double {
+  if a > b { a } else { b }
+}
+
+let grey_chroma_gain : Double = larger(light_seed.c, preset_seed(gray_dark_500_raw).c)
+
+///|
+/// Soft Light's sample (`lightSeed`: the light grey 500's own hue and chroma gain at the neutral lightness).
+pub fn soft_light_theme() -> comma_tokens::Theme {
+  light_seed
+}
+
+///|
+/// Signal Light's sample (`signalLightSeed`: the Signal hue at 3.5 × the greys' chroma gain).
+pub fn signal_light_theme() -> comma_tokens::Theme {
+  comma_tokens::Theme::{ h: signal_hue, c: grey_chroma_gain * 3.5, l: comma_tokens::theme_lightness_neutral }
+}
+
+///|
+/// Signal Dark's sample (`signalDarkSeed`: the Signal hue at 6 × the greys' chroma gain).
+pub fn signal_dark_theme() -> comma_tokens::Theme {
+  comma_tokens::Theme::{ h: signal_hue, c: grey_chroma_gain * 6.0, l: comma_tokens::theme_lightness_neutral }
+}
+
+///|
+/// Words in a role of Comma's type at `weight` (Inter's 450 its regular), on one line unless `wrap`.
+pub fn words_in(role : comma_tokens::TypeRole, weight~ : Int = comma_tokens::weight_regular, wrap~ : Bool = false, max_lines~ : Int = 0) -> view::WordsLook {
+  view::WordsLook::{
+    size: role.size,
+    weight,
+    line: role.line,
+    wrap,
+    tracking: view::Spacing::Ems(role.tracking),
+    balance: false,
+    max_lines,
+    tabular: None,
+    diagonal_fractions: false,
+  }
+}
+
+///|
+/// A CSS cubic-bezier of Comma's as a curve.
+pub fn curve(e : comma_tokens::Bezier) -> (Double) -> Double {
+  motion::cubic_bezier(e.x1, e.y1, e.x2, e.y2)
+}
+
+///|
+/// `c` at `share` of its opacity.
+pub fn alpha(c : Int64, share : Double) -> Int64 {
+  let s = if share < 0.0 { 0.0 } else if share > 1.0 { 1.0 } else { share }
+  let a = (c & 0xFFL).to_double() * s
+  (c & 0xFFFFFF00L) | a.round().to_int64()
+}
+
+///|
+/// `share` of `a` and the rest of `b`, mixed as CSS `color-mix(in srgb, a share, b)` does (premultiplied): a ground
+/// going from a see-through colour to a solid one passes through no darker one.
+pub fn mix(a : Int64, share : Double, b : Int64) -> Int64 {
+  let p = if share < 0.0 { 0.0 } else if share > 1.0 { 1.0 } else { share }
+  let aa = (a & 0xFFL).to_double() / 255.0
+  let ba = (b & 0xFFL).to_double() / 255.0
+  let opacity = aa * p + ba * (1.0 - p)
+  if opacity <= 0.0 {
+    return 0L
+  }
+  let ch = fn(shift : Int) -> Int64 {
+    let x = ((a >> shift) & 0xFFL).to_double() * aa
+    let y = ((b >> shift) & 0xFFL).to_double() * ba
+    let v = ((x * p + y * (1.0 - p)) / opacity).round().to_int64()
+    if v < 0L { 0L } else if v > 255L { 255L } else { v }
+  }
+  (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | (opacity * 255.0).round().to_int64()
+}
+
+///|
+/// Comma's opacity for what comes or goes by its scale (clients/AGENTS.md, Client UI 5): none at half its size or
+/// less, whole at its full size.
+pub fn seen_at(scale : Double) -> Double {
+  let v = (scale - 0.5) * 2.0
+  if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v }
+}
+
+///|
+/// A shadow of Comma's by appearance (`light`, `dark`: effects.ts `shadow` and `shadowDark`), as is drawn now.
+pub fn elevation(light : () -> Array[comma_tokens::ShadowLayer], dark : () -> Array[comma_tokens::ShadowLayer]) -> Array[comma_tokens::ShadowLayer] {
+  if is_dark() { dark() } else { light() }
+}
+
+///|
+/// How many layers a part's shadow is drawn in (effects.ts: two at most).
+pub let shadow_slots : Int = 2
+
+///|
+/// A part's face in `v`, under all it holds: `shadow`'s layers each cast by a box of its own (CSS box-shadow: its
+/// offset, blur radius (σ = blur / 2) and spread, cast outside the face only), then the face (`ground`, `edge` inside
+/// its outline, `corner`), `gradient` laid over the ground (CSS's background-image) and `insets` cast inside the outline
+/// (CSS's `box-shadow: inset …`). The part's own layout (padding, row, gap) stays `v`'s.
+// (active plain_button_node host: when a caller draws `face(b, ...)` on that exact node, skip default plain hover ground)
+let plain_button_face_host : signals::Ref[Option[(view::View, signals::Ref[Bool])]] = signals::ref_new(None)
+
+pub fn face(
+  v : view::View,
+  corner : () -> Double,
+  ground : () -> Int64,
+  edge? : () -> (Double, Int64),
+  shadow? : () -> Array[comma_tokens::ShadowLayer],
+  gradient? : () -> Option[paint::LinearGradient],
+  insets? : () -> Array[paint::InsetShadow],
+  radius? : Double,
+) -> Unit {
+  match plain_button_face_host.v {
+    Some((host, used)) if physical_equal(v, host) => used.v = true
+    _ => ()
+  }
+  let apply_surface = fn(target : view::View) -> Unit {
+    match radius {
+      Some(r) => { let _ = target.radius(view::Live::Is(r)).ground(view::Live::By(ground)) }
+      None => { let _ = target.radius(view::Live::By(corner)).ground(view::Live::By(ground)) }
+    }
+    match gradient {
+      Some(g) => { let _ = target.gradient(view::Live::By(g)) }
+      None => ()
+    }
+    match insets {
+      Some(ins) => { let _ = target.inset_shadows(view::Live::By(ins)) }
+      None => ()
+    }
+    match edge {
+      Some(e) => { let _ = target.edge(view::Live::By(e)) }
+      None => ()
+    }
+  }
+  match shadow {
+    None => apply_surface(v)
+    Some(sh) => {
+      let init = signals::untracked(sh)
+      let direct = init.length() == 0 || (init.length() == 1 && init[0].x == 0.0 && init[0].spread == 0.0)
+      if direct {
+        apply_surface(v)
+        let extra_mounted = signals::ref_new(false)
+        let _ = v
+        .shadow(view::Live::By(fn() {
+          let all = sh()
+          if all.length() > 1 && !extra_mounted.v {
+            extra_mounted.v = true
+            let _ = v.box(fn(s : view::View) -> Unit {
+              let layer = fn() -> Option[comma_tokens::ShadowLayer] {
+                let cur = sh()
+                if cur.length() > 1 { Some(cur[1]) } else { None }
+              }
+              let _ = s
+              .over(view::Live::Is(true))
+              .points(view::Live::Is(false))
+              .margin(view::Live::By(fn() {
+                match layer() {
+                  Some(l) => (-l.spread + l.x, -l.spread, -l.spread - l.x, -l.spread)
+                  None => (0.0, 0.0, 0.0, 0.0)
+                }
+              }))
+              .radius(view::Live::By(fn() {
+                let r = corner()
+                match layer() {
+                  Some(l) => if r + l.spread > 0.0 { r + l.spread } else { 0.0 }
+                  None => r
+                }
+              }))
+              .shadow(view::Live::By(fn() {
+                match layer() {
+                  Some(l) => (l.blur / 2.0, l.y, l.color)
+                  None => (0.0, 0.0, 0L)
+                }
+              }))
+              .shadow_outside(view::Live::Is(true))
+            })
+          }
+          if all.length() > 0 && all[0].x == 0.0 && all[0].spread == 0.0 {
+            let l = all[0]
+            (l.blur / 2.0, l.y, l.color)
+          } else {
+            (0.0, 0.0, 0L)
+          }
+        }))
+        .shadow_outside(view::Live::Is(true))
+      } else {
+        let slots = if init.length() == 1 { 1 } else { shadow_slots }
+        let mut i = slots - 1
+        while i >= 0 {
+          let at = i
+          let layer = fn() -> Option[comma_tokens::ShadowLayer] {
+            let all = sh()
+            if at < all.length() { Some(all[at]) } else { None }
+          }
+          let _ = v.box(fn(s : view::View) -> Unit {
+            let _ = s
+            .over(view::Live::Is(true))
+            .points(view::Live::Is(false))
+            .margin(view::Live::By(fn() {
+              match layer() {
+                Some(l) => (-l.spread + l.x, -l.spread, -l.spread - l.x, -l.spread)
+                None => (0.0, 0.0, 0.0, 0.0)
+              }
+            }))
+            .radius(view::Live::By(fn() {
+              let r = corner()
+              match layer() {
+                Some(l) => if r + l.spread > 0.0 { r + l.spread } else { 0.0 }
+                None => r
+              }
+            }))
+            .shadow(view::Live::By(fn() {
+              match layer() {
+                Some(l) => (l.blur / 2.0, l.y, l.color)
+                None => (0.0, 0.0, 0L)
+              }
+            }))
+            .shadow_outside(view::Live::Is(true))
+          })
+          i -= 1
+        }
+        let _ = v.box(fn(f : view::View) -> Unit {
+          let _ = f.over(view::Live::Is(true)).points(view::Live::Is(false))
+          apply_surface(f)
+        })
+      }
+    }
+  }
+}
+
+///|
+/// Whether `v` is lit now (Comma's hover, and its press): under the pointer or pressed with a mouse, pressed with a
+/// finger; never while not `on()`.
+pub fn lit(v : view::View, on : () -> Bool) -> Bool {
+  on() &&
+  (match ui::pointing() {
+    ui::Pointing::Mouse => v.pointed() || v.pressed()
+    ui::Pointing::Finger => v.pressed()
+  })
+}
+
+let focus_ring_width_const : Double = comma_tokens::focus_ring_brand()[0].spread
+let focus_ink_brand_const : Int64 = comma_tokens::focus_ring_brand()[0].color
+let focus_ink_gray_const : Int64 = comma_tokens::focus_ring_gray()[0].color
+let focus_ink_error_const : Int64 = comma_tokens::focus_ring_error()[0].color
+
+///|
+/// Comma's focus ring round `v` while the keyboard's focus is on it (focus-visible: `0 0 0 4px <ink>`, effects.ts
+/// `focusRing`): its spread drawn round the outline.
+pub fn ring_node(v : view::View, ink~ : Int64 = focus_ink_brand_const) -> Unit {
+  let _ = v.focus_ring(view::Live::Is(Some((focus_ring_width_const, 0.0, ink))))
+}
+
+///|
+/// The focus ring's width (effects.ts focusRing.brand's spread).
+pub fn focus_ring_width() -> Double {
+  focus_ring_width_const
+}
+
+///|
+/// The brand focus ring's colour.
+pub fn focus_ink_brand() -> Int64 {
+  focus_ink_brand_const
+}
+
+///|
+/// The grey focus ring's colour.
+pub fn focus_ink_gray() -> Int64 {
+  focus_ink_gray_const
+}
+
+///|
+/// The error focus ring's colour.
+pub fn focus_ink_error() -> Int64 {
+  focus_ink_error_const
+}
+
+///|
+/// One number a look moves (over `motion::Eased`), on Comma's curves.
+pub struct Eased {
+  inner : motion::Eased
+}
+
+///|
+/// At `v`, still.
+pub fn Eased::new(v : Double) -> Eased {
+  Eased::{ inner: motion::Eased::new(v) }
+}
+
+///|
+/// Off to `to` over `ms` on `ease`, from where it is at `n`'s cause's moment; with motion reduced (the device's Reduce
+/// motion, or the system's) there at once (a millisecond: its end still told to what waits for it).
+pub fn Eased::go(self : Eased, n : view::View, to : Double, ms : Double, ease : comma_tokens::Bezier, delay~ : Double = 0.0) -> Unit {
+  let quick = ui::reduced_motion()
+  self.inner.go_by(n, to, motion::tween_to(duration=if quick { 1.0 } else { ms }, ease=curve(ease), delay=if quick { 0.0 } else { delay }))
+}
+
+///|
+/// Off to `to` on a spring of `stiffness` per unit mass and damping `ratio` (SwiftUI's and UIKit's springs: a response
+/// `r` is a stiffness of (2π / r)², a damping of `d` a ratio of d / (2 √stiffness)), from where it is and as fast as it
+/// goes at `n`'s cause's moment, at rest within `threshold`; with motion reduced there at once (Eased::go's).
+pub fn Eased::spring(self : Eased, n : view::View, to : Double, stiffness : Double, ratio : Double, threshold~ : Double = 0.001, delay~ : Double = 0.0) -> Unit {
+  if ui::reduced_motion() {
+    self.go(n, to, 1.0, comma_tokens::ease_smooth_out)
+  } else {
+    self.inner.go_by(n, to, motion::spring(ratio~, stiffness~, threshold~, delay~))
+  }
+}
+
+///|
+/// The moment its way ends (a moment of its node's timeline: what is done once it is there is declared at it).
+pub fn Eased::end(self : Eased) -> Double {
+  self.inner.end()
+}
+
+///|
+/// Where it is as `n` is drawn.
+pub fn Eased::shown(self : Eased, n : view::View) -> Double {
+  self.inner.shown(n)
+}
+
+///|
+/// A look that is 1 while `on` holds and 0 while not, moving over `ms` on `ease` from the moment it changed.
+pub fn eased_by(n : view::View, on : () -> Bool, ms : Double, ease : comma_tokens::Bezier) -> Eased {
+  let e = Eased::new(if signals::untracked(on) { 1.0 } else { 0.0 })
+  n.reacts(on, fn(now : Bool) { e.go(n, if now { 1.0 } else { 0.0 }, ms, ease) }, at_start=false)
+  e
+}
+
+///|
+/// A press's scale on `v` (styles.css: `scale: var(--button-press-scale)` while held, travelling in over
+/// `--button-press-in-duration` on press-travel, back over `--button-press-out-duration` on press-recoil), `to` the
+/// held scale; none while not `on()`.
+pub fn press_scale(v : view::View, to : Double, on~ : () -> Bool = fn() { true }) -> Unit {
+  let eased : signals::Ref[Option[Eased]] = signals::ref_new(None)
+  v.reacts(fn() { on() && v.pressed() && !ui::reduced_motion() }, fn(held : Bool) -> Unit {
+    match eased.v {
+      Some(e) =>
+      if held {
+        e.go(v, to, comma_tokens::css_button_press_in_duration, comma_tokens::css_button_press_in_easing)
+      } else {
+        e.go(v, 1.0, comma_tokens::css_button_press_out_duration, comma_tokens::css_button_press_easing)
+      }
+      None =>
+      if held {
+        let e = Eased::new(1.0)
+        eased.v = Some(e)
+        e.go(v, to, comma_tokens::css_button_press_in_duration, comma_tokens::css_button_press_in_easing)
+        let _ = v.scale(view::Live::By(fn() { e.shown(v) }))
+      }
+    }
+  }, at_start=false)
+}
+
+///|
+/// The ui framework's theme in Comma's look: what the framework draws itself (a field's caret, a scroll bar, the
+/// focus a Tester looks for) in Comma's colours, sizes and corners.
+pub fn ui_theme() -> ui::Theme {
+  let d = match dark_said.get() {
+    Some(dk) => dk
+    None => ui::system_dark_now()
+  }
+  let c = colors_at(d)
+  let base = if d { ui::Theme::dark() } else { ui::Theme::light() }
+  ui::Theme::{
+    dark: d,
+    bg: c.bg_primary,
+    surface: c.bg_popup_primary,
+    fg: c.text_primary,
+    muted: c.text_tertiary,
+    subtle: c.text_placeholder,
+    faint: c.bg_secondary,
+    border: c.border_primary,
+    line: c.border_secondary,
+    accent: c.bg_brand_solid,
+    on_accent: c.fg_white,
+    primary: c.button_primary_bg,
+    on_primary: c.button_primary_fg,
+    positive: c.fg_success_primary,
+    danger: c.fg_error_primary,
+    on_danger: c.fg_white,
+    hover: c.bg_secondary_hover,
+    field_hover: c.border_menu_primary,
+    focus: focus_ink_brand(),
+    scrim: c.bg_overlay,
+    shadow: base.shadow,
+    thumb: c.fg_white,
+    radius: comma_tokens::radius_md,
+    radius_lg: comma_tokens::radius_xl,
+    radius_dialog: comma_tokens::radius_2xl,
+    font: comma_tokens::type_small.size,
+    font_sm: comma_tokens::type_mini.size,
+    font_title: comma_tokens::type_large.size,
+    font_heading: comma_tokens::type_title2.size,
+    control_h: base.control_h,
+    focus_w: focus_ring_width(),
+    focus_gap: 0.0,
+    raised: c.bg_popup_primary,
+    card: c.main_panel_item_bg,
+    accent_text: c.text_brand_secondary,
+    accent_bg: c.bg_brand_primary,
+    danger_bg: c.bg_error_primary,
+    neutral: base.neutral,
+    selected: c.bg_active,
+    link: c.text_brand_secondary,
+    warn: base.warn,
+    warn_ink: base.warn_ink,
+    lifted: base.lifted,
+    wash: base.wash,
+    sidebar: c.bg_window,
+    list: c.bg_primary,
+    text: base.text,
+    leading: base.leading,
+    radii: base.radii,
+    corner_ladder: [],
+    corner_fit: None,
+    lit_apart: 0.0,
+    lit_reach: 0.0,
+    text_line: base.text_line,
+    tabular: base.tabular,
+  }
+}
+
+///|
+/// `r` with its line height `line` (a class's `leading-*`).
+pub fn with_line(r : comma_tokens::TypeRole, line : Double) -> comma_tokens::TypeRole {
+  comma_tokens::TypeRole::{ size: r.size, line, tracking: r.tracking }
+}
+
+///|
+/// `r` with its letters `tracking` ems apart (a class's `tracking-[…em]`).
+pub fn with_tracking(r : comma_tokens::TypeRole, tracking : Double) -> comma_tokens::TypeRole {
+  comma_tokens::TypeRole::{ size: r.size, line: r.line, tracking }
+}
+
+// (the family the app's words are set in by the person's choice ("" Comma's own), and how the host gives Comma's own
+// face back once a family is let go)
+let font_family_said : signals::Ref[String] = signals::ref_new("")
+
+let app_face_back : signals::Ref[Option[() -> Unit]] = signals::ref_new(None)
+
+///|
+/// How the host gives the app's own face again (the desktop's Inter, `face_add` at its start): what letting a chosen
+/// font family go does. With none, the system's face stands in.
+pub fn keep_app_face(back : () -> Unit) -> Unit {
+  app_face_back.v = Some(back)
+}
+
+///|
+/// The font family every word of the app is set in from now on (Settings › Appearance › Font family, `fontFamily`:
+/// commaAppearance.tsx puts it at the head of `--font-sans`): one installed on this machine (@ui.face_add_family), or
+/// "" for Comma's own. Its glyphs it lacks fall back as the system's do.
+pub fn set_font_family(family : String) -> Unit {
+  if family == font_family_said.v {
+    return
+  }
+  if family != "" && ui::face_add_family(hostapi::face_ui, family) {
+    font_family_said.v = family
+  } else if family == "" {
+    font_family_said.v = ""
+    match app_face_back.v {
+      Some(back) => back()
+      None => ui::face_clear(hostapi::face_ui)
+    }
+  }
+}
+
+///|
+/// The font family the app's words are set in by the person's choice ("" Comma's own).
+pub fn font_family() -> String {
+  font_family_said.v
+}
+
+///|
+/// Dark's sample (`darkSeed`: the dark grey 500's own hue and chroma gain at the neutral lightness), as its swatch
+/// shows it.
+pub fn dark_theme() -> comma_tokens::Theme {
+  preset_seed(gray_dark_500_raw)
+}

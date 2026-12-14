@@ -1,0 +1,151 @@
+test "registry names resolve to drawn glyphs" {
+  let all = registry()
+  debug_assert(all.length() > 200, "the registry is there")
+  for e in all {
+    let (n, i) = e
+    debug_assert(i.svg.starts_with("<svg ") && i.svg.contains("currentColor"), "\{n} is an SVG in currentColor")
+  }
+  let unknown = match icon_named("NoSuchIcon") {
+    Some(_) => false
+    None => true
+  }
+  debug_assert(unknown, "unknown name")
+}
+
+test "glyph data is Central's" {
+  let c = outlined_checkmark_1
+  debug_assert(c.view == 24.0 && c.svg.contains("viewBox=\"0 0 24 24\""), "a 24 box")
+  debug_assert(c.svg.contains("<path d=\"M5 12.75L10 19L19 5\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"), "the tick, with Central's stroke, caps and joins")
+  // (Inbox's tray keeps Central's square caps: a stroke's end runs half its width past the path's end, as the browser draws it)
+  debug_assert(outlined_box_2.svg.contains("stroke-linecap=\"square\""), "square caps kept")
+  debug_assert(comma_product_mark.view == 20.0 && comma_product_mark.svg.contains("viewBox=\"0 0 20 20\"") && comma_product_mark.svg.contains("fill=\"currentColor\""), "product mark")
+}
+
+test "registry names are unique and every entry round-trips via icon_named" {
+  let all = registry()
+  let seen : Map[String, Bool] = Map::new()
+  for e in all {
+    let (name, _) = e
+    debug_assert(name != "", "registry name is non-empty")
+    debug_assert(seen.get(name) is None, "duplicate registry icon name: \{name}")
+    seen.set(name, true)
+  }
+  for key in ["CloudIcon", "PlusIcon", "PaperclipIcon", "CirclePlusIcon", "OpenAiIcon", "ClaudeAiIcon"] {
+    let found = match icon_named(key) {
+      Some(ic) => ic.svg.length() > 0 && ic.view == 24.0
+      None => false
+    }
+    debug_assert(found, "registry contains \{key}")
+  }
+}
+
+test "every registry glyph is one SVG document in its view box, drawn only in currentColor" {
+  for e in registry() {
+    let (name, ic) = e
+    debug_assert(ic.view == 24.0 || ic.view == 20.0, "\{name} has valid viewBox: \{ic.view}")
+    debug_assert(ic.svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \{ic.view.to_int()} \{ic.view.to_int()}\"") && ic.svg.ends_with("</svg>"), "\{name} is one svg in its view box")
+    debug_assert(!ic.svg.contains("=\"#"), "\{name} names no colour of its own")
+  }
+}
+
+test "brand marks and model vendor icons resolve from the registry" {
+  let vendor_keys = [
+    "brandMarks.openai",
+    "brandMarks.anthropic",
+    "brandMarks.claude",
+    "brandMarks.gemini",
+    "brandMarks.deepseek",
+    "brandMarks.qwen",
+    "brandMarks.kimi",
+    "brandMarks.mistral",
+    "brandMarks.cursor",
+    "brandMarks.windsurf",
+    "AnthropicBrandIcon",
+    "GeminiBrandIcon",
+    "DeepSeekBrandIcon",
+    "CodexBrandIcon",
+  ]
+  for k in vendor_keys {
+    let ok = match icon_named(k) {
+      Some(ic) => ic.view == 24.0 && ic.svg.length() > 0
+      None => false
+    }
+    debug_assert(ok, "brand/vendor mark resolves: \{k}")
+  }
+  debug_assert(central_versions.length() >= 3, "central package versions recorded")
+}
+
+test "product mark and chat message tail geometry contracts" {
+  debug_assert(comma_product_mark.view == 20.0, "product mark viewBox is 20")
+  debug_assert(comma_product_mark.svg.contains("<path d=\"M") && comma_product_mark.svg.contains("fill=\"currentColor\""), "product mark is a filled path")
+  let (tw, th, td) = chat_message_tail
+  debug_assert(tw > 0.0 && th > 0.0 && td.length() > 10, "chat message tail has non-empty SVG geometry")
+}
+
+test "app icon PNG resolves distinct channel icons and caches per channel" {
+  let prod = comma_app_icon_png()
+  let staging = comma_app_icon_png(channel="staging")
+  let dev = comma_app_icon_png(channel="dev")
+  debug_assert(prod.length() > 0 && staging.length() > 0 && dev.length() > 0, "all three channel icons decode")
+  debug_assert(prod != dev && prod != staging && staging != dev, "prod, staging, and dev icons are distinct")
+  debug_assert(comma_app_icon_png(channel="unknown") == prod, "unknown channel falls back to prod")
+  debug_assert(physical_equal(comma_app_icon_png(channel="dev"), dev), "channel icon is cached after first decode")
+}
+
+test "model vendor assets, canonical aliases, runtimes, and 23+ vendor keys resolve cleanly" {
+  let assets = model_vendor_assets()
+  debug_assert(assets.length() == 17, "all 17 ModelVendorIcon.tsx assets generated: \{assets.length()}")
+  let mut invert_count = 0
+  for a in assets {
+    let (vendor, svg, invert_bw) = a
+    debug_assert(has_model_vendor_logo(vendor), "has_model_vendor_logo(\{vendor})")
+    debug_assert(svg.starts_with("<svg ") && svg.ends_with("</svg>"), "\{vendor} asset is valid svg")
+    if invert_bw {
+      invert_count += 1
+      debug_assert(svg.contains("fill=\"black\"") && svg.contains("fill=\"white\""), "\{vendor} is two-tone B&W invert asset")
+    } else {
+      debug_assert(svg.contains("currentColor"), "\{vendor} monochrome asset normalized to currentColor")
+    }
+  }
+  debug_assert(invert_count == 1, "kimi is the single two-tone dark:invert asset")
+  debug_assert(model_vendor_keys.length() >= 23, "at least 23 vendor keys: \{model_vendor_keys.length()}")
+  for k in model_vendor_keys {
+    debug_assert(has_model_vendor_mark(k), "model_vendor_mark resolves: \{k}")
+    debug_assert(model_vendor_display_name(k) != "", "display name for \{k}")
+  }
+  // Canonical aliases & runtime mappings match Electron
+  debug_assert(model_vendor_canonical("moonshotai") == "kimi", "moonshotai -> kimi")
+  debug_assert(model_vendor_canonical("zhipu") == "glm", "zhipu -> glm")
+  debug_assert(model_vendor_canonical("gemini") == "google", "gemini -> google")
+  debug_assert(model_vendor_canonical("azure-openai") == "azure", "azure-openai -> azure")
+  debug_assert(runtime_vendor("claude") == "anthropic", "claude runtime -> anthropic")
+  debug_assert(runtime_vendor("codex") == "openai", "codex runtime -> openai")
+  debug_assert(runtime_vendor("devin") == "cognition", "devin runtime -> cognition")
+  debug_assert(runtime_vendor("cursor") == "cursor", "cursor runtime -> cursor")
+  debug_assert(runtime_vendor("hermes") == "hermes", "hermes runtime -> hermes")
+  debug_assert(runtime_vendor("kiro") == "kiro", "kiro runtime -> kiro")
+  debug_assert(runtime_vendor("pi") == "pi", "pi runtime -> pi")
+  debug_assert(worker_vendor("codex", "") == "openai", "worker runtime codex")
+  debug_assert(worker_vendor("", "anthropic/claude-opus-4-6") == "anthropic", "worker model fallback claude")
+  debug_assert(worker_vendor("", "deepseek-r1") == "deepseek", "worker model fallback deepseek")
+  debug_assert(worker_vendor("", "comma/default") == "comma", "worker model fallback comma")
+}
+
+test "brand logos preserve nested svg dimensions and theme border placeholder" {
+  match brand_logo("GoogleMeetAppTileLogo") {
+    Some(svg) => {
+      debug_assert(svg.contains("width=\"16\"") && svg.contains("height=\"16\""), "GoogleMeetAppTileLogo keeps nested svg 16x16")
+      debug_assert(svg.contains("stroke=\"@border_primary\""), "GoogleMeetAppTileLogo uses @border_primary")
+      debug_assert(!svg.contains("var(--"), "no unresolved CSS var()")
+    }
+    None => debug_assert(false, "GoogleMeetAppTileLogo exists")
+  }
+  match brand_logo("MicrosoftTeamsAppTileLogo") {
+    Some(svg) => {
+      debug_assert(svg.contains("width=\"16\"") && svg.contains("height=\"16\""), "MicrosoftTeamsAppTileLogo keeps nested svg 16x16")
+      debug_assert(svg.contains("stroke=\"@border_primary\""), "MicrosoftTeamsAppTileLogo uses @border_primary")
+      debug_assert(!svg.contains("var(--"), "no unresolved CSS var()")
+    }
+    None => debug_assert(false, "MicrosoftTeamsAppTileLogo exists")
+  }
+}

@@ -1,0 +1,121 @@
+// Central Icons as Comma draws them (icons_made.pion, made by scripts/gen-icons.mjs): each glyph as the SVG document
+// Central's React component renders (its own elements and attributes: strokes, caps, joins, fill rules, opacities,
+// dashes and clip paths, all in currentColor), in its own view box (24 for Central, 20 for Comma's product mark).
+// comma_ui's `icon_node` draws them through Invar's `ui_svg` as an alpha mask in the icon's ink, a stroke at Comma's
+// one on-screen stroke whatever the icon's size, as Comma's `vector-effect: non-scaling-stroke` does.
+
+///|
+/// A glyph: its view box's side and its SVG document (`viewBox="0 0 <view> <view>"`, every colour currentColor).
+pub struct Icon {
+  view : Double
+  svg : String
+}
+
+let icon_index : Map[String, Icon] = Map::new()
+let icon_indexed : Array[Bool] = [false]
+
+///|
+/// The glyph iconRegistry.ts names `export_name` (e.g. "CloudIcon"), if it has one.
+pub fn icon_named(export_name : String) -> Option[Icon] {
+  if !icon_indexed[0] {
+    for e in registry() {
+      icon_index.set(e.0, e.1)
+    }
+    icon_indexed[0] = true
+  }
+  icon_index.get(export_name)
+}
+
+///|
+/// Human-readable display name for a model vendor/provider id (matching modelMentionMenu.tsx / ModelVendorIcon.tsx).
+pub fn model_vendor_display_name(vendor : String) -> String {
+  match model_vendor_canonical(vendor) {
+    "openai" => "OpenAI"
+    "anthropic" => "Anthropic"
+    "google" => "Google"
+    "deepseek" => "DeepSeek"
+    "xai" => "xAI"
+    "qwen" => "Qwen"
+    "kimi" => "Kimi"
+    "glm" => "GLM"
+    "zai" => "Z.ai"
+    "minimax" => "MiniMax"
+    "mistral" => "Mistral"
+    "meta" => "Meta"
+    "nvidia" => "NVIDIA"
+    "ollama" => "Ollama"
+    "openrouter" => "OpenRouter"
+    "groq" => "Groq"
+    "cerebras" => "Cerebras"
+    "together" => "Together"
+    "fireworks" => "Fireworks"
+    "huggingface" => "Hugging Face"
+    "cloudflare" => "Cloudflare"
+    "azure" => "Azure"
+    "xiaomi" => "Xiaomi"
+    "baseten" => "Baseten"
+    "vercel" => "Vercel"
+    "github-copilot" => "GitHub Copilot"
+    "opencode" => "OpenCode"
+    "cursor" => "Cursor"
+    "devin" | "cognition" => "Devin"
+    "hermes" => "Hermes"
+    "kiro" => "Kiro"
+    "pi" => "Pi"
+    "comma" => "Comma"
+    "claude" => "Claude"
+    "codex" => "Codex"
+    _ => vendor
+  }
+}
+
+///|
+/// The maker whose mark stands for a worker session, from its runtime with a model-prefix fallback
+/// (WorkerSessionsRoster.tsx `workerSessionVendor`).
+pub fn worker_vendor(runtime : String, model : String) -> String {
+  let rt = vendor_key_lower(runtime)
+  if rt != "" {
+    let rv = runtime_vendor(rt)
+    if has_model_vendor_mark(rv) {
+      return rv
+    }
+  }
+  let norm = vendor_key_lower(model)
+  if norm == "" {
+    return ""
+  }
+  let mut slash = -1
+  for i in 0..<norm.length() {
+    if norm.code_unit_at(i) == 0x2F {
+      slash = i
+    }
+  }
+  let bare = if slash >= 0 { norm.view(slash + 1, norm.length()).to_string() } else { norm }
+  if norm.starts_with("comma/") || bare.starts_with("comma") {
+    "comma"
+  } else if bare.starts_with("claude") {
+    "anthropic"
+  } else if bare.starts_with("grok") {
+    "xai"
+  } else if bare.starts_with("deepseek") {
+    "deepseek"
+  } else if bare.starts_with("gpt") || bare.starts_with("o1") || bare.starts_with("o3") || bare.starts_with("o4") || bare.starts_with("codex") {
+    "openai"
+  } else if bare.starts_with("gemini") {
+    "google"
+  } else if bare.starts_with("qwen") {
+    "qwen"
+  } else if bare.starts_with("kimi") || bare.starts_with("moonshot") {
+    "kimi"
+  } else if bare.starts_with("glm") {
+    "glm"
+  } else if bare.starts_with("minimax") {
+    "minimax"
+  } else if bare.starts_with("mistral") {
+    "mistral"
+  } else if bare.starts_with("llama") {
+    "meta"
+  } else {
+    ""
+  }
+}

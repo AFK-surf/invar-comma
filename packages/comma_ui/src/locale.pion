@@ -1,0 +1,118 @@
+/// Language for component labels.
+#derive(Eq)
+pub enum Locale {
+  En
+  ZhCn
+}
+
+fn shell_back(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Back"
+    Locale::ZhCn => "返回"
+  }
+}
+
+fn shell_forward(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Forward"
+    Locale::ZhCn => "前进"
+  }
+}
+
+fn shell_window_minimize(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Minimize"
+    Locale::ZhCn => "最小化"
+  }
+}
+
+fn shell_window_maximize(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Maximize"
+    Locale::ZhCn => "最大化"
+  }
+}
+
+fn shell_window_restore(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Restore"
+    Locale::ZhCn => "向下还原"
+  }
+}
+
+fn shell_window_close(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Close"
+    Locale::ZhCn => "关闭"
+  }
+}
+
+fn markdown_mermaid_display_mode(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Mermaid display mode"
+    Locale::ZhCn => "Mermaid 显示模式"
+  }
+}
+
+fn markdown_preview(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Preview"
+    Locale::ZhCn => "预览"
+  }
+}
+
+fn markdown_source(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Source"
+    Locale::ZhCn => "源代码"
+  }
+}
+
+fn markdown_copy_mermaid(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Copy Mermaid code"
+    Locale::ZhCn => "复制 Mermaid 代码"
+  }
+}
+
+fn markdown_mermaid_copied(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Mermaid code copied"
+    Locale::ZhCn => "Mermaid 代码已复制"
+  }
+}
+
+fn tasks_in_progress(loc : Locale) -> String {
+  match loc {
+    Locale::En => "In progress"
+    Locale::ZhCn => "进行中"
+  }
+}
+
+fn tasks_needs_review(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Needs Review"
+    Locale::ZhCn => "待审核"
+  }
+}
+
+fn tasks_done(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Done"
+    Locale::ZhCn => "已完成"
+  }
+}
+
+fn tasks_cancelled(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Cancelled"
+    Locale::ZhCn => "已取消"
+  }
+}
+
+fn tasks_status_loops(loc : Locale) -> String {
+  match loc {
+    Locale::En => "Automated"
+    Locale::ZhCn => "定时与监控"
+  }
+}

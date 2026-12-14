@@ -1,0 +1,6 @@
+.pion/
+target/
+*.o
+*.a
+.DS_Store
+__pycache__/

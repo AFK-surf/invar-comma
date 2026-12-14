@@ -1,0 +1,205 @@
+// Where Comma's floating parts are drawn (tooltip, menu, dropdown list, popup, dialog, toasts): one node over all of
+// the window, made in its root (the framework's `over_all` is over all else only among what the root holds); each part
+// is made in it as its owner is made, lives with its owner, and comes and goes by its own motion.
+
+import "comma_tokens"
+import "halt"
+import "headless"
+import "signals"
+import "ui"
+import "view"
+
+///|
+/// The layer floating parts are drawn in.
+pub struct Layer {
+  at : signals::Ref[Option[view::View]]
+  // (its first part, under every other: what floats low (`Layer::low_holder`))
+  low : signals::Ref[Option[view::View]]
+}
+
+///|
+/// A layer not made yet (`layer_node` makes it).
+pub fn Layer::new() -> Layer {
+  Layer::{ at: signals::ref_new(None), low: signals::ref_new(None) }
+}
+
+// (where the layer is among what the window's root holds: over all of it but the toasts, which are over all else
+// (toaster_node), so what is modal in the layer keeps nothing from them)
+let layer_stack : Int = 1
+
+///|
+/// The layer in `parent`, the window's root: over all of the window but its toasts, taking no press itself.
+pub fn layer_node(parent : view::View, layer : Layer) -> Unit {
+  let _ = parent.box(fn(l : view::View) -> Unit {
+    let _ = l.over(view::Live::Is(true)).stacked(view::Live::Is(layer_stack))
+    layer.at.v = Some(l)
+    layer.low.v = Some(l.box(fn(b : view::View) -> Unit { let _ = b.over(view::Live::Is(true)).points(view::Live::Is(false)) }))
+  })
+}
+
+///|
+/// Scoped overlay host provided by a retained route/view surface so all floating holders anchored to its
+/// descendants (`Layer::holder`) live under a single `laid_nowhere` + `quiet_cycles` container (O(1) signal fan-out).
+let surface_layer : ui::Context[Option[view::View]] = ui::Context::new(fn() { None })
+
+///|
+/// Create and provide a single scoped overlay container on `self` for a retained surface `owner` driven by `active`,
+/// so every tooltip, menu, and popover anchored inside `owner` hides and silences cycles in O(1) when `active` is false.
+pub fn Layer::scope_surface(self : Layer, owner : view::View, active : () -> Bool) -> Unit {
+  match self.at.v {
+    Some(l) => {
+      // Keep `lives_with(owner)` on the outer wrapper because `View::lives_with` binds `Prop::Nowhere` on itself;
+      // the inner `host` binds `!active()` without colliding with `lives_with`.
+      let outer = l.box(fn(o : view::View) -> Unit { let _ = o.over(view::Live::Is(true)) }).lives_with(owner)
+      let host = outer.box(fn(g : view::View) -> Unit {
+        let _ = g
+        .over(view::Live::Is(true))
+        .laid_nowhere(view::Live::By(fn() { !active() }))
+        .quiet_cycles(view::Live::By(fn() { !active() }))
+      })
+      surface_layer.provide(owner, view::Live::Is(Some(host)))
+      surface_layer.provide(host, view::Live::Is(Some(host)))
+    }
+    None => halt::saying("comma_ui: a floating part made before its layer (layer_node)")
+  }
+}
+
+///|
+/// A holder for one floating part of `owner`: over all of the layer, living with `owner`.
+pub fn Layer::holder(self : Layer, owner : view::View) -> view::View {
+  match self.at.v {
+    Some(l) => {
+      let host = match signals::untracked(fn() { surface_layer.get(owner) }) {
+        Some(scoped) if scoped.alive() => scoped
+        _ => l
+      }
+      host.box(fn(h : view::View) -> Unit { let _ = h.over(view::Live::Is(true)) }).lives_with(owner)
+    }
+    None => halt::saying("comma_ui: a floating part made before its layer (layer_node)")
+  }
+}
+
+///|
+/// A holder for one floating part of `owner` under every other part of the layer, whenever it is made (a page's panel
+/// at a low `z-index`, as DriveTransferPanel's `z-[9]` under the floating Router's `30` and every popover): over all of
+/// the layer's room, living with `owner`, shown while `here` holds (the page's own surface scope does not reach it).
+pub fn Layer::low_holder(self : Layer, owner : view::View, here : () -> Bool) -> view::View {
+  match self.low.v {
+    // (`lives_with` binds where the outer box is laid itself (as `scope_surface`'s): `here` the inner one's, so
+    // neither undoes the other)
+    Some(l) => {
+      let outer = l.box(fn(o : view::View) -> Unit { let _ = o.over(view::Live::Is(true)) }).lives_with(owner)
+      outer.box(fn(h : view::View) -> Unit { let _ = h.over(view::Live::Is(true)).laid_nowhere(view::Live::By(fn() { !here() })).quiet_cycles(view::Live::By(fn() { !here() })) })
+    }
+    None => halt::saying("comma_ui: a floating part made before its layer (layer_node)")
+  }
+}
+
+///|
+/// The layer's node, for a part that floats on its own (a dialog, the toasts).
+pub fn Layer::node(self : Layer) -> view::View {
+  match self.at.v {
+    Some(l) => l
+    None => halt::saying("comma_ui: a floating part made before its layer (layer_node)")
+  }
+}
+
+///|
+/// How far in a floating part is (0 gone, 1 there): 1 while `open`, over `in_ms` on `in_ease` coming and `out_ms` on
+/// `out_ease` going, from the moment it changed.
+pub fn opening(n : view::View, open : () -> Bool, in_ms : Double, out_ms : Double, in_ease~ : comma_tokens::Bezier = comma_tokens::ease_surface_smooth_out, out_ease~ : comma_tokens::Bezier = comma_tokens::ease_sharp_in) -> Eased {
+  let e = Eased::new(if signals::untracked(fn() { open() && ui::reduced_motion() }) { 1.0 } else { 0.0 })
+  n.reacts(open, fn(now : Bool) -> Unit {
+    if now {
+      e.go(n, 1.0, in_ms, in_ease)
+    } else {
+      e.go(n, 0.0, out_ms, out_ease)
+    }
+  })
+  e
+}
+
+///|
+/// An opacity-only fade-in from 0 to 1 over `ms` on `ease` that keeps its full duration even when reduced motion is on
+/// (for surfaces that replace transform motion with a gentle opacity fade under `prefers-reduced-motion: reduce`).
+pub fn fade_in_always(n : view::View, ms : Double, ease : comma_tokens::Bezier) -> Eased {
+  let e = Eased::new(0.0)
+  let _ = n.at_moment(0.0, fn() {
+    e.inner.go_by(n, 1.0, motion::tween_to(duration=ms, ease=curve(ease)))
+  })
+  e
+}
+
+// (how the press-outside catcher of something that floats is read out: "Close" and its name, in the app's language
+// once the app says how (`set_close_label`))
+let close_label_said : signals::Ref[(String) -> String] = signals::ref_new(fn(label : String) { "Close " + label })
+
+///|
+/// How the press-outside catcher of a floating `label` is named from now on (the app's "Close" in its language).
+pub fn set_close_label(f : (String) -> String) -> Unit {
+  close_label_said.v = f
+}
+
+///|
+/// The name of the press-outside catcher of a floating `label`: "Close Menu", or as `set_close_label` says.
+pub fn close_label(label : String) -> String {
+  (close_label_said.v)(label)
+}
+
+///|
+/// A press anywhere in `h` (all of the window) closes what floats in it: under it, read out a button named `label`.
+pub fn closes_outside(h : view::View, close : () -> Unit, label : String) -> Unit {
+  let _ = h.over(view::Live::Is(true))
+  let _ = headless::button(h, fn() { label }, fn(_v : view::View) { close() }, focusable=false, fn(c : view::View, _b : headless::Button) -> Unit {
+    let _ = c.over(view::Live::Is(true))
+  })
+}
+
+///|
+/// A press going down anywhere in the window outside `keeps` (its trigger, its panel and the panels it opened) closes
+/// what floats, while `h` lives; the press goes on to what it went down on, so one click on a neighbouring trigger
+/// closes this and opens that (React Aria's non-modal popover dismissed by `useInteractOutside`:
+/// TaskWorkspaceToolbarActions.tsx `useDismissableNonModalPopover`). A press already down as it opened is none of these.
+pub fn closes_outside_through(h : view::View, close : () -> Unit, keeps : () -> Array[view::View]) -> Unit {
+  let was : signals::Ref[Option[Int]] = signals::ref_new(None)
+  h.reacts(fn() { h.window_downs() }, fn(now : Int) {
+    let before = was.v
+    was.v = Some(now)
+    if before is None || before == Some(now) {
+      return
+    }
+    let (x, y) = h.window_down_point()
+    for k in signals::untracked(keeps) {
+      if press_lands_on(k, x, y) {
+        return
+      }
+    }
+    close()
+  })
+}
+
+// (whether a press at (`x`, `y`) in the window lands on `k`: on what it holds, or within where it is drawn)
+fn press_lands_on(k : view::View, x : Double, y : Double) -> Bool {
+  if !k.alive() || k.leaving() {
+    return false
+  }
+  let held = match k.tree.target_at(x, y) {
+    view::Target::Pressed(id) | view::Target::Dragged(id) | view::Target::Hosted(id) => k.tree.holds(k.id(), id)
+    _ => false
+  }
+  let (kx, ky, kw, kh) = k.placed_window_now()
+  held || (kw > 0.0 && kh > 0.0 && x >= kx && x <= kx + kw && y >= ky && y <= ky + kh)
+}
+
+///|
+/// Escape in `h`, while `open`, closes it.
+pub fn escape_closes(h : view::View, open : () -> Bool, close : () -> Unit) -> Unit {
+  let _ = h.on_key(fn(k : view::Key) -> Bool {
+    if k.code == ui::key_escape && !h.shown_nowhere() && signals::untracked(open) {
+      close()
+      true
+    } else {
+      false
+    }
+  })
+}
