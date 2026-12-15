@@ -1,7 +1,7 @@
 import "dmath"
 
-pub let popover_morph_open_ms : Double = 200.0
-pub let popover_morph_close_ms : Double = 160.0
+pub let popover_morph_open_ms : Double = 220.0
+pub let popover_morph_close_ms : Double = 180.0
 
 pub struct PopoverMorphFrame {
   pub mx : Double
@@ -11,6 +11,8 @@ pub struct PopoverMorphFrame {
   pub radius : Double
   pub progress : Double
   pub platter_active : Bool
+  pub crossfade_alpha : Double
+  pub trigger_chrome_alpha : Double
   pub trigger_alpha : Double
   pub ground_alpha : Double
   pub content_opacity : Double
@@ -27,12 +29,11 @@ fn morph_fade(from : Double, to : Double, p : Double) -> Double {
 pub fn eval_popover_morph(pill_x : Double, pill_y : Double, pill_w : Double, pill_h : Double, x : Double, y : Double, w : Double, h : Double, from_r : Double, to_r : Double, closing : Bool, t : Double, dark : Bool) -> PopoverMorphFrame {
   let duration = if closing { popover_morph_close_ms } else { popover_morph_open_ms }
   let u = clamp01(t * 1000.0 / duration)
-  let p = if closing { dmath::pow(1.0 - u, 1.5) } else {
-    let response = fn(s : Double) { 1.0 - (1.0 + s) * dmath::exp(-s) }
-    let end = 34.0 * duration / 1000.0
-    response(end * u) / response(end)
-  }
-  let ground_alpha = morph_fade(0.0, 0.42, p)
+  let response = fn(s : Double) { 1.0 - (1.0 + s) * dmath::exp(-s) }
+  let end = 30.0 * duration / 1000.0
+  let ease = response(end * u) / response(end)
+  let p = if closing { 1.0 - ease } else { ease }
+  let crossfade_alpha = clamp01(p)
   PopoverMorphFrame::{
     mx: (pill_x - x) * (1.0 - p),
     my: (pill_y - y) * (1.0 - p),
@@ -41,10 +42,47 @@ pub fn eval_popover_morph(pill_x : Double, pill_y : Double, pill_w : Double, pil
     radius: lerp(from_r, to_r, p),
     progress: p,
     platter_active: !closing || p > 0.001,
-    trigger_alpha: 1.0 - ground_alpha,
-    ground_alpha,
-    content_opacity: morph_fade(0.34, 0.88, p),
-    non_anchor_alpha: morph_fade(0.55, 0.95, p),
+    crossfade_alpha,
+    trigger_alpha: 1.0 - crossfade_alpha,
+    trigger_chrome_alpha: 1.0 - morph_fade(0.0, 0.35, p),
+    ground_alpha: 1.0,
+    content_opacity: morph_fade(0.12, 0.72, p),
+    non_anchor_alpha: 1.0,
     shadow: lerp_shadow(elevation_shadow(Xs, dark=dark), elevation_shadow(Md, dark=dark), p),
+  }
+}
+
+pub struct PopoverAnchorFrame {
+  pub cur_x : Double
+  pub cur_cy : Double
+  pub cur_w : Double
+  pub cur_h : Double
+  pub from_dx : Double
+  pub from_dy : Double
+  pub to_dx : Double
+  pub to_dy : Double
+  pub from_scale : Double
+  pub to_scale : Double
+}
+
+/// Translations in window coordinates and uniform scales about each label's left midpoint.
+pub fn eval_popover_anchor(from_x : Double, from_y : Double, from_w : Double, from_h : Double, to_x : Double, to_y : Double, to_w : Double, to_h : Double, p : Double) -> PopoverAnchorFrame {
+  let p = clamp01(p)
+  let from_cy = from_y + from_h * 0.5
+  let to_cy = to_y + to_h * 0.5
+  let cur_x = lerp(from_x, to_x, p)
+  let cur_cy = lerp(from_cy, to_cy, p)
+  let scalable = from_h > 0.0 && to_h > 0.0
+  PopoverAnchorFrame::{
+    cur_x,
+    cur_cy,
+    cur_w: lerp(from_w, to_w, p),
+    cur_h: lerp(from_h, to_h, p),
+    from_dx: cur_x - from_x,
+    from_dy: cur_cy - from_cy,
+    to_dx: cur_x - to_x,
+    to_dy: cur_cy - to_cy,
+    from_scale: if scalable { lerp(1.0, to_h / from_h, p) } else { 1.0 },
+    to_scale: if scalable { lerp(from_h / to_h, 1.0, p) } else { 1.0 },
   }
 }
