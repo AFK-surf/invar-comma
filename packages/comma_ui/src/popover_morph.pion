@@ -1,7 +1,7 @@
 import "dmath"
 
-pub let popover_morph_open_ms : Double = 220.0
-pub let popover_morph_close_ms : Double = 180.0
+pub let popover_morph_open_ms : Double = 160.0
+pub let popover_morph_close_ms : Double = 130.0
 
 pub struct PopoverMorphFrame {
   pub mx : Double
@@ -30,7 +30,7 @@ pub fn eval_popover_morph(pill_x : Double, pill_y : Double, pill_w : Double, pil
   let duration = if closing { popover_morph_close_ms } else { popover_morph_open_ms }
   let u = clamp01(t * 1000.0 / duration)
   let response = fn(s : Double) { 1.0 - (1.0 + s) * dmath::exp(-s) }
-  let end = 30.0 * duration / 1000.0
+  let end = 48.0 * 0.16
   let ease = response(end * u) / response(end)
   let p = if closing { 1.0 - ease } else { ease }
   let crossfade_alpha = clamp01(p)

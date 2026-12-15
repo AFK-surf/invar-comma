@@ -22,6 +22,10 @@ test "popover opens from and returns to its trigger without a trailing frame" {
         eval_popover_morph(90.0, 10.0, 84.0, 36.0, 30.0, 50.0, 180.0, 200.0, 8.0, 16.0, closing, ms / 1000.0, dark)
       }
       let duration = if closing { popover_morph_close_ms } else { popover_morph_open_ms }
+      debug_assert(duration == (if closing { 130.0 } else { 160.0 }), "popover duration")
+      let halfway = sample(duration * 0.5).progress
+      let half_response = 0.8995782261101604
+      debug_assert((halfway - (if closing { 1.0 - half_response } else { half_response })).abs() < 1e-9, "shared normalized spring at half duration")
       let start = sample(-1.0)
       let end = sample(duration + 1.0)
       let pill = if closing { end } else { start }
@@ -49,7 +53,8 @@ test "popover opens from and returns to its trigger without a trailing frame" {
         if frame.progress <= 0.12 { debug_assert(frame.content_opacity == 0.0, "icon fallback hidden") }
         if frame.progress >= 0.72 { debug_assert(frame.content_opacity == 1.0, "icon fallback visible") }
         debug_assert(frame.shadow == lerp_shadow(pill.shadow, menu.shadow, frame.progress), "shadow follows the moving outline")
-        debug_assert((frame.shadow.0 - previous.shadow.0).abs() < 0.05 && (frame.shadow.1 - previous.shadow.1).abs() < 0.05, "bounded shadow movement per millisecond")
+        let max_shadow_step = if closing { 0.066 } else { 0.054 }
+        debug_assert((frame.shadow.0 - previous.shadow.0).abs() < max_shadow_step && (frame.shadow.1 - previous.shadow.1).abs() < max_shadow_step, "bounded shadow movement per millisecond")
         previous = frame
       }
     }
