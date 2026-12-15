@@ -80,11 +80,14 @@ jobs:
             bash scripts/gates.sh
           fi
 
-      - name: Prune Pion CAS before saving
+      # Keep only what this run used: CAS rows touched since the job started, and the git checkouts pion.lock pins.
+      - name: Pack Pion CAS before saving
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
         run: |
-          rm -rf "$HOME/.cache/pion/cas/bin"
-          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache prune --git-max-mb 256 || true
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
+            --drop-bin \
+            --locks pion.lock \
+            --used-since "$JOB_START_EPOCH"
 
       - name: Save Pion CAS and git dependencies (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
@@ -154,11 +157,14 @@ jobs:
           export PION_CACHE_DIR="$HOME/.cache/pion/cas"
           bash scripts/gates.sh
 
-      - name: Prune Pion CAS before saving
+      # Keep only what this run used: CAS rows touched since the job started, and the git checkouts pion.lock pins.
+      - name: Pack Pion CAS before saving
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
         run: |
-          rm -rf "$HOME/.cache/pion/cas/bin"
-          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache prune --git-max-mb 256 || true
+          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
+            --drop-bin \
+            --locks pion.lock \
+            --used-since "$JOB_START_EPOCH"
 
       - name: Save Pion CAS and git dependencies (main only)
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
@@ -174,6 +180,53 @@ jobs:
           echo "Job macos duration: ${ELAPSED}s"
           if [ "$ELAPSED" -gt 60 ]; then
             echo "::warning title=CI duration > 60s::macos took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
+          fi
+
+  # Each main push saves a new CAS snapshot; drop superseded ones so the repository stays under its cache quota.
+  prune-caches:
+    name: Prune superseded caches
+    needs: [linux, macos]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Keep two CAS snapshots per platform and the current toolchains
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          caches="repos/$GITHUB_REPOSITORY/actions/caches"
+          # Collect all pages before deleting so entries cannot shift between pages.
+          gh api --paginate "$caches?per_page=100" | jq -sr --arg sha "$PION_SHA" '
+            [.[].actions_caches[]] |
+            def stale(prefix):
+              map(select(.key | startswith(prefix))) | sort_by(.created_at, .id) | reverse | .[2:][].id;
+            stale("pion-cas-linux-x86_64-"),
+            stale("pion-cas-darwin-arm64-"),
+            (.[] | select(.key | startswith("pion-toolchain-") and (endswith("-" + $sha) | not)) | .id)
+          ' > "$RUNNER_TEMP/stale-cache-ids"
+          deleted=0
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            if ! error=$(gh api -X DELETE "$caches/$id" 2>&1); then
+              [[ "$error" == *"(HTTP 404)"* ]] || { echo "$error" >&2; exit 1; }
+            fi
+            deleted=$((deleted + 1))
+          done < "$RUNNER_TEMP/stale-cache-ids"
+          echo "Deleted $deleted superseded cache entries"
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job prune-caches duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::prune-caches took ${ELAPSED}s (target <= 60s, hard timeout 120s)"
           fi
 
   # Org-wide static CI policy gate (pinned linter, 3-minute ceiling, no pull-request cache saves).
