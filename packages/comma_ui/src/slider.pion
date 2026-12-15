@@ -28,24 +28,59 @@ pub fn slider_node(
   width~ : Double = tw(80.0),
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  parent.box(fn(root : view::View) -> Unit {
+  slider_control_node(parent, fn() { value.get() }, fn(v) { value.set(v) }, label, least~, most~, step~, width=width, pad_y=tw(2.0), disabled~)
+}
+
+///|
+/// A controlled slider. Without a fixed width it fills its container. The optional
+/// track image is clipped to the rail, and disabled colors override the handle palette.
+pub fn slider_control_node(
+  parent : view::View,
+  value : () -> Double,
+  on_change : (Double) -> Unit,
+  label : () -> String,
+  least~ : Double = 0.0,
+  most~ : Double = 100.0,
+  step~ : Double = 1.0,
+  width? : Double,
+  height~ : Double = tw(5.0),
+  pad_y~ : Double = 0.0,
+  disabled~ : () -> Bool = fn() { false },
+  track_color~ : () -> Int64 = fn() { colors().bg_secondary },
+  fill_color~ : () -> Int64 = fn() { colors().bg_brand_solid },
+  handle_bg~ : () -> Int64 = fn() { colors().slider_handle_bg },
+  handle_border~ : () -> Int64 = fn() { colors().slider_handle_border },
+  track_image? : () -> Option[(String, String, Int)],
+  on_commit? : (Double) -> Unit,
+  value_text? : (Double) -> String,
+  on_press_change? : (Bool) -> Unit,
+  loc~ : String = "",
+) -> view::View {
+  parent.box(loc=loc, fn(root : view::View) -> Unit {
+    match width {
+      Some(w) => root.width(.Is(Some(w))) |> ignore
+      None => root.width_share(.Is(1.0)).shrink(.Is(1.0)) |> ignore
+    }
     let _ = root
-    .width(view::Live::Is(Some(width)))
-    .padding(view::Live::Is((0.0, tw(2.0), 0.0, tw(2.0))))
+    .padding(view::Live::Is((0.0, pad_y, 0.0, pad_y)))
     .alpha(view::Live::By(fn() { if disabled() { 0.6 } else { 1.0 } }))
-    let _ = headless::slider(root, label, fn() { value.get() }, min=least, max=most, step=step, fn(v : Double) { value.set(v) }, thumb_room=thumb_size, disabled=disabled, fn(s : view::View, sl : headless::Slider) -> Unit {
+    let _ = headless::slider(root, label, value, min=least, max=most, step=step, on_change, thumb_room=thumb_size, disabled=disabled, on_commit?=on_commit, value_text?=value_text, loc=loc, fn(s : view::View, sl : headless::Slider) -> Unit {
       let _ = s
-      .height(view::Live::Is(Some(tw(5.0))))
+      .height(view::Live::Is(Some(height)))
       .row(view::Live::Is(true))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
       .cursor(view::Live::By(fn() { Some(if disabled() { view::Cursor::NotAllowed } else if s.pressed() { view::Cursor::Grabbing } else { view::Cursor::Grab }) }))
-      let rail_inset = (tw(5.0) - tw(1.5)) / 2.0
+      if on_press_change is Some(f) {
+        s.reacts(fn() { !disabled() && s.pressed() }, f, at_start=false)
+      }
+      let rail_inset = (height - tw(1.5)) / 2.0
       let _ = s.box(fn(r : view::View) -> Unit {
         let _ = r
         .over(view::Live::Is(true), edges=(Some(0.0), Some(rail_inset), Some(0.0), Some(rail_inset)))
         .points(view::Live::Is(false))
         .radius(view::Live::Is(comma_tokens::radius_full))
-        .ground(view::Live::By(fn() { colors().bg_secondary }))
+        .ground(view::Live::By(track_color))
+        if track_image is Some(img) { r.clips(.Is(true)).image(.By(img)) |> ignore }
       })
       // (the fill, then the thumb centred at its end: the fill's own width is `thumb/2 + (W - thumb) · p`)
       let _ = s.box(fn(span : view::View) -> Unit {
@@ -61,7 +96,7 @@ pub fn slider_node(
           .margin(view::Live::Is((-thumb_size / 2.0, 0.0, 0.0, 0.0)))
           .padding(view::Live::Is((thumb_size / 2.0, 0.0, 0.0, 0.0)))
           .radius(view::Live::Is(comma_tokens::radius_full))
-          .ground(view::Live::By(fn() { colors().bg_brand_solid }))
+          .ground(view::Live::By(fill_color))
         })
         let _ = span.box(fn(h : view::View) -> Unit {
           let _ = h
@@ -72,8 +107,8 @@ pub fn slider_node(
           face(
             h,
             fn() { thumb_size / 2.0 },
-            fn() { let c = colors(); if disabled() { c.bg_disabled } else { c.slider_handle_bg } },
-            edge=fn() { let c = colors(); (2.0, if disabled() { c.border_secondary } else { c.slider_handle_border }) },
+            fn() { if disabled() { colors().bg_disabled } else { handle_bg() } },
+            edge=fn() { (2.0, if disabled() { colors().border_secondary } else { handle_border() }) },
             shadow=fn() { elevation(comma_tokens::shadow_md, comma_tokens::shadow_dark_md) },
           )
           let _ = h.ring(view::Live::By(fn() { if sl.focus_shown() { (focus_ring_width(), 0.0, focus_ink_brand()) } else { (0.0, 0.0, 0L) } }))

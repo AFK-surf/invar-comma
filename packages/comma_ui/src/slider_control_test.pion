@@ -1,0 +1,78 @@
+import "signals"
+import "view"
+
+test "slider control: flexible rail, palette, image and drag callbacks" {
+  let width = signals::signal(240.0)
+  let v = signals::signal(50.0)
+  let off = signals::signal(false)
+  let presses : Array[Bool] = []
+  let commits : Array[Double] = []
+  let image = ("spectrum", "Spectrum", 0)
+  let t = case(fn(p) {
+    let _ = p.box(fn(holder) {
+      let _ = holder.width(.By(fn() { Some(width.get()) }))
+      let _ = slider_control_node(holder, fn() { v.get() }, fn(n) { v.set(n) }, fn() { "Hue" },
+        height=28.0, disabled=fn() { off.get() },
+        track_color=fn() { 0x223344ffL }, fill_color=fn() { 0x118855ffL },
+        handle_bg=fn() { 0x227755ffL }, handle_border=fn() { 0xeeddaaffL },
+        track_image=fn() { Some(image) }, on_commit=fn(n) { commits.push(n) },
+        value_text=fn(n) { n.to_int().to_string() + " degrees" }, on_press_change=fn(on) { presses.push(on) })
+    })
+  })
+  debug_assert(rect_of(t, .Slider, "Hue").2 == 240.0, "fills the initial width")
+  width.set(300.0)
+  t.run_shown(100.0)
+  let (x, y, w, h) = rect_of(t, .Slider, "Hue")
+  debug_assert(w == 300.0 && h == 28.0, "follows the resized parent")
+  let mut rail = false
+  let mut fill = false
+  let mut thumb = false
+  for d in t.drawn() {
+    if d.ground == 0x223344ffL { rail = d.image == Some(image) && d.clips && d.h == 6.0 && d.w == w }
+    if d.ground == 0x118855ffL { fill = d.h == 6.0 }
+    if d.ground == 0x227755ffL { thumb = d.edge == (2.0, 0xeeddaaffL) && d.w == thumb_size }
+  }
+  debug_assert(rail && fill && thumb, "draws the clipped image, fill and custom handle")
+  t.press_at(x + w * 0.8, y + h / 2.0)
+  t.run_shown(100.0)
+  debug_assert(presses == [true] && commits.length() == 0, "press starts without committing")
+  t.release(x + w * 0.8, y + h / 2.0)
+  t.run_shown(100.0)
+  debug_assert(presses == [true, false] && commits == [v.get()] && v.get() > 50.0, "release commits the selected value once")
+  debug_assert(t.get(.Slider, label="Hue").value == v.get().to_int().to_string() + " degrees", "speaks the formatted value")
+  off.set(true)
+  t.run_shown(100.0)
+  let mut muted = false
+  for d in t.drawn() {
+    if d.w == thumb_size && d.h == thumb_size && d.ground == colors().bg_disabled && d.edge == (2.0, colors().border_secondary) { muted = true }
+  }
+  t.tap(x + 10.0, y + h / 2.0)
+  t.run_shown(100.0)
+  debug_assert(muted && t.get(.Slider, label="Hue").disabled && commits == [v.get()] && presses == [true, false], "disabled overrides colors and ignores input")
+  t.dispose()
+}
+
+test "slider control: signal wrapper retains its fixed width and vertical padding" {
+  let v = signals::signal(0.0)
+  let t = case(fn(p) {
+    let _ = slider_node(p, v, fn() { "Volume" })
+  })
+  let (_, y, w, h) = rect_of(t, .Slider, "Volume")
+  debug_assert(w == tw(80.0) && h == tw(5.0) && y == 40.0 + tw(2.0), "original box dimensions and inset")
+  t.dispose()
+}
+
+test "slider control: toast action updates its visible and accessible name in place" {
+  let words = signals::signal("Undo")
+  let t = case(fn(p) {
+    let _ = toast_action_node(p, "Fallback", false, fn() { () }, words_now=fn() { words.get() })
+  })
+  let id = t.get(.Button, label="Undo").id
+  words.set("Annuler")
+  t.run_shown(100.0)
+  debug_assert(t.get(.Button, label="Annuler").id == id && t.query(.Button, label="Undo") is None, "same button with its new accessible name")
+  let mut visible = false
+  for d in t.drawn() { if d.words == "Annuler" { visible = true } }
+  debug_assert(visible, "draws the new label")
+  t.dispose()
+}

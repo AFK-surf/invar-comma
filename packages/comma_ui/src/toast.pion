@@ -543,8 +543,9 @@ pub fn toast_look(card : view::View, said : () -> ToastSaid, close : () -> Unit,
 /// `shadow-xs`, `hover:bg-secondary`; `px-md py-xs`, Text sm/Medium in `text-button-secondary-fg`), or with `tertiary`
 /// `toastTertiaryAction` (its words alone: `py-xs`, `text-button-tertiary-fg`, `hover:text-secondary`); the edge is
 /// inside the box as CSS's border-box draws it. `press` runs when pressed.
-pub fn toast_action_node(row : view::View, words : String, tertiary : Bool, press : () -> Unit) -> view::View {
-  headless::button(row, fn() { words }, fn(_v : view::View) { press() }, fn(x : view::View, _b : headless::Button) -> Unit {
+pub fn toast_action_node(row : view::View, words : String, tertiary : Bool, press : () -> Unit, words_now? : () -> String) -> view::View {
+  let label = words_now.unwrap_or(fn() { words })
+  headless::button(row, label, fn(_v : view::View) { press() }, fn(x : view::View, _b : headless::Button) -> Unit {
     let hand = eased_by(x, fn() { lit(x, fn() { true }) }, comma_tokens::css_button_state_duration, comma_tokens::css_button_state_easing)
     let edge = comma_tokens::border_width_default
     let _ = x
@@ -567,7 +568,7 @@ pub fn toast_action_node(row : view::View, words : String, tertiary : Bool, pres
     }
     let _ = x.box(fn(w : view::View) -> Unit {
       let _ = w
-      .words(view::Live::Is(words), look=words_in(comma_tokens::type_small, weight=comma_tokens::weight_medium))
+      .words(match words_now { Some(f) => view::Live::By(f); None => view::Live::Is(words) }, look=words_in(comma_tokens::type_small, weight=comma_tokens::weight_medium))
       .ink(view::Live::By(fn() { let c = colors(); if tertiary { mix(c.text_secondary, hand.shown(x), c.button_tertiary_fg) } else { c.button_secondary_fg } }))
     })
     ring_node(x, ink=focus_ink_gray())
