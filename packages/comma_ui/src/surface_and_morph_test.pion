@@ -1,0 +1,80 @@
+import "signals"
+import "ui"
+
+test "elevation follows light and dark tokens and interpolates each channel" {
+  for dark in [false, true] {
+    for sample in [(Xs, 1.0, 1.0), (Sm, 1.5, 1.0), (Md, 4.0, 4.0), (Lg, 8.0, 12.0)] {
+      let (sigma, y, color) = elevation_shadow(sample.0, dark=dark)
+      debug_assert(sigma == sample.1 && y == sample.2 && (color & 255L) > 0L, "outer shadow")
+      debug_assert(color != elevation_shadow(sample.0, dark=!dark).2, "palette")
+    }
+  }
+  let a = (1.0, -2.0, 0x00408000L)
+  let b = (3.0, 4.0, 0x8040C0FEL)
+  debug_assert(lerp_shadow(a, b, -0.5) == a && lerp_shadow(a, b, 1.5) == b, "clamp")
+  debug_assert(lerp_shadow(a, b, 0.5) == (2.0, 1.0, 0x4040A07FL), "intermediate RGBA")
+}
+
+test "popover opens from and returns to its trigger without a trailing frame" {
+  for dark in [false, true] {
+    for closing in [false, true] {
+      let sample = fn(ms : Double) {
+        eval_popover_morph(90.0, 10.0, 84.0, 36.0, 30.0, 50.0, 180.0, 200.0, 8.0, 16.0, closing, ms / 1000.0, dark)
+      }
+      let duration = if closing { popover_morph_close_ms } else { popover_morph_open_ms }
+      let start = sample(-1.0)
+      let end = sample(duration + 1.0)
+      let pill = if closing { end } else { start }
+      let menu = if closing { start } else { end }
+      debug_assert(pill.progress == 0.0 && pill.mx == 60.0 && pill.my == -40.0 && pill.cur_w == 84.0 && pill.cur_h == 36.0 && pill.radius == 8.0, "trigger geometry")
+      debug_assert(menu.progress == 1.0 && menu.mx == 0.0 && menu.my == 0.0 && menu.cur_w == 180.0 && menu.cur_h == 200.0 && menu.radius == 16.0, "settled geometry")
+      debug_assert(pill.shadow == elevation_shadow(Xs, dark=dark) && menu.shadow == elevation_shadow(Md, dark=dark), "shadow endpoints")
+      debug_assert(menu.platter_active && (!closing || !end.platter_active), "surface handoff")
+      let mut previous = start.progress
+      for ms in 0..=duration.to_int() {
+        let frame = sample(ms.to_double())
+        debug_assert(if closing { frame.progress <= previous } else { frame.progress >= previous }, "monotone")
+        if frame.progress <= 0.55 { debug_assert(frame.non_anchor_alpha == 0.0, "narrow surface hides adjacent rows") }
+        if frame.progress >= 0.95 { debug_assert(frame.non_anchor_alpha == 1.0, "revealed rows") }
+        if frame.progress <= 0.35 { debug_assert(frame.content_opacity == 0.0, "content starts hidden") }
+        if frame.progress >= 0.85 { debug_assert(frame.content_opacity == 1.0, "content fully visible") }
+        previous = frame.progress
+      }
+    }
+  }
+}
+
+test "flat surfaces paint the host and follow activity, strength and press" {
+  let active = signals::signal(true)
+  let k = signals::signal(1.0)
+  let t = case(fn(page) {
+    let _ = page.box(fn(v) {
+      let _ = v.width(.Is(Some(120.0))).height(.Is(Some(40.0)))
+      let _ = host_surface_decorate(v, ground=fn() { 0x445566FFL }, radius=12.0, clips=true, active=fn() { active.get() }, strength=fn() { k.get() })
+    })
+    let _ = page.box(fn(v) {
+      let _ = v.width(.Is(Some(110.0))).height(.Is(Some(40.0)))
+      let _ = card_tile_decorate(v, ground=fn() { 0x334455FFL })
+    })
+    let _ = page.box(fn(v) {
+      let _ = v.width(.Is(Some(100.0))).height(.Is(Some(40.0)))
+      let _ = tab_lens_decorate(v, fn() { k.get() }, ground=fn() { 0x123456FFL })
+    })
+  })
+  let has = fn(w : Double, color : Int64) {
+    for r in t.drawn_rects() {
+      if r.2 == w && r.3 == 40.0 && r.4 == color { return true }
+    }
+    false
+  }
+  debug_assert(has(120.0, 0x445566FFL) && has(110.0, 0x334455FFL) && has(100.0, 0x123456FFL), "painted grounds")
+  debug_assert(t.drawn_glass().is_empty(), "flat surfaces")
+  let style = quiet_card_ground_style().base
+  debug_assert(style.bg is Some(.Card) && style.border is Some(.B0_5) && style.border_color is Some(.Line), "quiet card tokens")
+  k.set(0.5)
+  t.draw()
+  debug_assert(has(120.0, 0x44556680L) && has(100.0, 0x12345680L), "half strength")
+  active.set(false)
+  t.draw()
+  debug_assert(!has(120.0, 0x44556680L) && has(110.0, 0x334455FFL), "independent gating")
+}

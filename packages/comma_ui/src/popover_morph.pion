@@ -1,0 +1,45 @@
+import "dmath"
+
+pub let popover_morph_open_ms : Double = 200.0
+pub let popover_morph_close_ms : Double = 160.0
+
+pub struct PopoverMorphFrame {
+  pub mx : Double
+  pub my : Double
+  pub cur_w : Double
+  pub cur_h : Double
+  pub radius : Double
+  pub progress : Double
+  pub platter_active : Bool
+  pub content_opacity : Double
+  pub non_anchor_alpha : Double
+  pub shadow : (Double, Double, Int64)
+}
+
+fn morph_fade(from : Double, to : Double, p : Double) -> Double {
+  let u = clamp01((p - from) / (to - from))
+  u * u * (3.0 - 2.0 * u)
+}
+
+/// Sample elapsed seconds since opening or closing. Offsets are relative to the settled popover origin.
+pub fn eval_popover_morph(pill_x : Double, pill_y : Double, pill_w : Double, pill_h : Double, x : Double, y : Double, w : Double, h : Double, from_r : Double, to_r : Double, closing : Bool, t : Double, dark : Bool) -> PopoverMorphFrame {
+  let duration = if closing { popover_morph_close_ms } else { popover_morph_open_ms }
+  let u = clamp01(t * 1000.0 / duration)
+  let p = if closing { dmath::pow(1.0 - u, 1.5) } else {
+    let response = fn(s : Double) { 1.0 - (1.0 + s) * dmath::exp(-s) }
+    let end = 34.0 * duration / 1000.0
+    response(end * u) / response(end)
+  }
+  PopoverMorphFrame::{
+    mx: (pill_x - x) * (1.0 - p),
+    my: (pill_y - y) * (1.0 - p),
+    cur_w: lerp(pill_w, w, p),
+    cur_h: lerp(pill_h, h, p),
+    radius: lerp(from_r, to_r, p),
+    progress: p,
+    platter_active: !closing || p > 0.001,
+    content_opacity: morph_fade(0.35, 0.85, p),
+    non_anchor_alpha: morph_fade(0.55, 0.95, p),
+    shadow: lerp_shadow(elevation_shadow(Xs, dark=dark), elevation_shadow(Md, dark=dark), p),
+  }
+}
