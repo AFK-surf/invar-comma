@@ -1,0 +1,61 @@
+import "comma_tokens"
+import "ui"
+import "view"
+
+pub enum Elevation {
+  Xs
+  Sm
+  Md
+  Lg
+}
+
+/// The outer token shadow as a single host shadow (Gaussian sigma, vertical offset, RGBA).
+pub fn elevation_shadow(level : Elevation, dark? : Bool) -> (Double, Double, Int64) {
+  let night = match dark { Some(value) => value, None => is_dark() }
+  let layers = match level {
+    Xs => if night { comma_tokens::shadow_dark_xs() } else { comma_tokens::shadow_xs() }
+    Sm => if night { comma_tokens::shadow_dark_sm() } else { comma_tokens::shadow_sm() }
+    Md => if night { comma_tokens::shadow_dark_md() } else { comma_tokens::shadow_md() }
+    Lg => if night { comma_tokens::shadow_dark_lg() } else { comma_tokens::shadow_lg() }
+  }
+  let layer = layers[layers.length() - 1]
+  (layer.blur / 2.0, layer.y, layer.color)
+}
+
+/// Interpolate the two lengths and each of the four RGBA channels independently.
+pub fn lerp_shadow(a : (Double, Double, Int64), b : (Double, Double, Int64), t : Double) -> (Double, Double, Int64) {
+  let p = clamp01(t)
+  let channel = fn(shift : Int) {
+    let from = ((a.2 >> shift) & 255L).to_double()
+    let to = ((b.2 >> shift) & 255L).to_double()
+    lerp(from, to, p).round().to_int64() << shift
+  }
+  (lerp(a.0, b.0, p), lerp(a.1, b.1, p), channel(24) | channel(16) | channel(8) | channel(0))
+}
+
+/// Paint on the host so animated geometry moves its fill, border, shadow and child clip together.
+pub fn host_surface_decorate(v : view::View, level~ : Elevation = Md, ground~ : () -> Int64 = fn() { colors().main_panel_bg }, edge_w~ : Double = comma_tokens::border_width_0_5, edge_color~ : () -> Int64 = fn() { colors().border_primary }, radius? : Double, active~ : () -> Bool = fn() { true }, strength~ : () -> Double = fn() { 1.0 }, clips? : Bool) -> view::View {
+  if radius is Some(r) { let _ = v.radius(.Is(r)) }
+  if clips is Some(c) { let _ = v.clips(.Is(c)) }
+  v.ground(.By(fn() { if active() { alpha(ground(), strength()) } else { 0L } }))
+  .edge(.By(fn() { if active() { (edge_w, alpha(edge_color(), strength())) } else { (0.0, 0L) } }))
+  .shadow(.By(fn() {
+    if active() {
+      let (sigma, dy, color) = elevation_shadow(level)
+      let k = clamp01(strength())
+      (sigma * k, dy * k, alpha(color, k))
+    } else { (0.0, 0.0, 0L) }
+  })).shadow_outside(.Is(true))
+}
+
+pub fn quiet_card_ground_style() -> ui::Style {
+  ui::css("bg=Card border=B0_5 border_color=Line")
+}
+
+pub fn card_tile_decorate(v : view::View, ground~ : () -> Int64 = fn() { ui::tree_theme().color(.Card) }, edge_w~ : Double = comma_tokens::border_width_0_5, edge_color~ : () -> Int64 = fn() { ui::tree_theme().color(.Line) }) -> view::View {
+  v.ground(.By(ground)).edge(.By(fn() { (edge_w, edge_color()) }))
+}
+
+pub fn tab_lens_decorate(v : view::View, press : () -> Double, ground~ : () -> Int64 = fn() { colors().bg_secondary }) -> view::View {
+  v.ground(.By(fn() { alpha(ground(), press()) }))
+}
