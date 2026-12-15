@@ -30,16 +30,31 @@ test "popover opens from and returns to its trigger without a trailing frame" {
       debug_assert(menu.progress == 1.0 && menu.mx == 0.0 && menu.my == 0.0 && menu.cur_w == 180.0 && menu.cur_h == 200.0 && menu.radius == 16.0, "settled geometry")
       debug_assert(pill.shadow == elevation_shadow(Xs, dark=dark) && menu.shadow == elevation_shadow(Md, dark=dark), "shadow endpoints")
       debug_assert(menu.platter_active && (!closing || !end.platter_active), "surface handoff")
-      let mut previous = start.progress
+      debug_assert(pill.trigger_alpha == 1.0 && pill.ground_alpha == 0.0 && pill.content_opacity == 0.0, "trigger endpoint")
+      debug_assert(menu.trigger_alpha == 0.0 && menu.ground_alpha == 1.0 && menu.content_opacity == 1.0, "menu endpoint")
+      let mut sampled_handoff = false
+      let mut previous = start
       for ms in 0..=duration.to_int() {
         let frame = sample(ms.to_double())
-        debug_assert(if closing { frame.progress <= previous } else { frame.progress >= previous }, "monotone")
+        debug_assert(if closing { frame.progress <= previous.progress } else { frame.progress >= previous.progress }, "monotone")
         if frame.progress <= 0.55 { debug_assert(frame.non_anchor_alpha == 0.0, "narrow surface hides adjacent rows") }
         if frame.progress >= 0.95 { debug_assert(frame.non_anchor_alpha == 1.0, "revealed rows") }
-        if frame.progress <= 0.35 { debug_assert(frame.content_opacity == 0.0, "content starts hidden") }
-        if frame.progress >= 0.85 { debug_assert(frame.content_opacity == 1.0, "content fully visible") }
-        previous = frame.progress
+        debug_assert(if closing {
+          frame.trigger_alpha >= previous.trigger_alpha && frame.ground_alpha <= previous.ground_alpha && frame.content_opacity <= previous.content_opacity
+        } else {
+          frame.trigger_alpha <= previous.trigger_alpha && frame.ground_alpha >= previous.ground_alpha && frame.content_opacity >= previous.content_opacity
+        }, "monotone crossfade")
+        debug_assert(frame.trigger_alpha + frame.ground_alpha == 1.0, "ground complements trigger")
+        debug_assert(frame.trigger_alpha <= 0.04 || frame.content_opacity <= 0.04, "text overlap")
+        if (frame.progress - 0.38).abs() <= 0.006 {
+          sampled_handoff = true
+          debug_assert(frame.trigger_alpha > 0.0 && frame.trigger_alpha <= 0.05 && frame.content_opacity > 0.0 && frame.content_opacity <= 0.05, "handoff")
+        }
+        if frame.progress <= 0.34 { debug_assert(frame.content_opacity == 0.0, "content starts hidden") }
+        if frame.progress >= 0.88 { debug_assert(frame.content_opacity == 1.0, "content fully visible") }
+        previous = frame
       }
+      debug_assert(sampled_handoff, "sampled the handoff in both directions")
     }
   }
 }

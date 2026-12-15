@@ -11,6 +11,8 @@ pub struct PopoverMorphFrame {
   pub radius : Double
   pub progress : Double
   pub platter_active : Bool
+  pub trigger_alpha : Double
+  pub ground_alpha : Double
   pub content_opacity : Double
   pub non_anchor_alpha : Double
   pub shadow : (Double, Double, Int64)
@@ -30,6 +32,7 @@ pub fn eval_popover_morph(pill_x : Double, pill_y : Double, pill_w : Double, pil
     let end = 34.0 * duration / 1000.0
     response(end * u) / response(end)
   }
+  let ground_alpha = morph_fade(0.0, 0.42, p)
   PopoverMorphFrame::{
     mx: (pill_x - x) * (1.0 - p),
     my: (pill_y - y) * (1.0 - p),
@@ -38,7 +41,9 @@ pub fn eval_popover_morph(pill_x : Double, pill_y : Double, pill_w : Double, pil
     radius: lerp(from_r, to_r, p),
     progress: p,
     platter_active: !closing || p > 0.001,
-    content_opacity: morph_fade(0.35, 0.85, p),
+    trigger_alpha: 1.0 - ground_alpha,
+    ground_alpha,
+    content_opacity: morph_fade(0.34, 0.88, p),
     non_anchor_alpha: morph_fade(0.55, 0.95, p),
     shadow: lerp_shadow(elevation_shadow(Xs, dark=dark), elevation_shadow(Md, dark=dark), p),
   }
