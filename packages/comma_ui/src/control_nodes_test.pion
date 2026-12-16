@@ -1,0 +1,175 @@
+import "comma_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "button control uses native presses, keeps bare outlines flat and suppresses disabled actions" {
+  for dark in [false, true] {
+    let off = signals::signal(false)
+    let hits = signals::ref_new(0)
+    let c = colors_at(dark)
+    let t = case(fn(p) {
+      let _ = button_control_node(p, fn() { "Apply" }, fn(_unused) { hits.v = hits.v + 1 }, .Lit,
+        fn() { c.button_primary_bg }, edge_color=fn() { c.button_primary_border }, disabled=fn() { off.get() },
+        fn(b, _control) { let _ = b.width(.Is(Some(100.0))).height(.Is(Some(36.0))) })
+      let _ = button_control_node(p, fn() { "Plain" }, fn(_unused) { () }, .Bare, fn() { c.bg_secondary },
+        edge_color=fn() { c.border_primary }, radius=7.0,
+        fn(b, _control) { let _ = b.width(.Is(Some(90.0))).height(.Is(Some(36.0))) })
+    }, dark~)
+    let (x, y, w, h) = rect_of(t, .Button, "Apply")
+    let mut bare = false
+    for d in t.drawn() {
+      if d.w == 90.0 && d.ground == c.bg_secondary {
+        bare = d.radius == 7.0 && d.edge.1 == c.border_primary && d.shadow.0 == 0.0
+      }
+    }
+    debug_assert(bare, "bare outline has no elevation")
+    let rest = t.drawn_instances_text()
+    t.press_at(x + w / 2.0, y + h / 2.0)
+    debug_assert(t.drawn_instances_text() != rest, "holding changes the lit surface")
+    t.release(x + w / 2.0, y + h / 2.0)
+    t.run_shown(100.0)
+    off.set(true)
+    t.run_shown(100.0)
+    t.tap(x + 4.0, y + 4.0)
+    debug_assert(hits.v == 1 && t.get(.Button, label="Apply").disabled, "disabled ignores the second tap")
+    for d in t.drawn() {
+      if d.w == w && d.h == h { debug_assert(d.shadow.0 == 0.0, "disabled shadow removed") }
+    }
+    t.dispose()
+  }
+}
+
+test "disclosure tracks height, focus, open state and custom edge" {
+  for dark in [false, true] {
+    let open = signals::signal(false)
+    let height = signals::signal(32.0)
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      nodes.push(dropdown_trigger_node(p, fn() { "Options" }, fn() { open.get() }, fn(_unused) { open.set(true) },
+        width=150.0, height=fn() { Some(height.get()) }, fn(_v, _control) { () }))
+      let _ = dropdown_trigger_node(p, fn() { "Custom" }, fn() { false }, fn(_unused) { () },
+        width=120.0, min_height=fn() { Some(28.0) }, edge=fn() { (3.0, 0x123456ffL) }, focus_ring=false, cursor=false, fn(_v, _control) { () })
+    }, dark~)
+    t.tab()
+    t.run_shown(100.0)
+    debug_assert(signals::untracked(fn() { nodes[0].focus_shown() }), "keyboard focus on disclosure")
+    t.key(ui::key_enter)
+    height.set(42.0)
+    t.run_shown(100.0)
+    let mut custom = false
+    let mut brand = false
+    for d in t.drawn() {
+      if d.w == 120.0 && d.h == 28.0 { custom = d.edge == (3.0, 0x123456ffL) }
+      if d.w == 150.0 && d.h == 42.0 { brand = d.edge == (2.0, colors_at(dark).border_brand) }
+    }
+    debug_assert(open.get() && custom && brand, "open edge and independent custom edge")
+    t.dispose()
+  }
+}
+
+test "dropdown restores keyboard focus to its trigger in both themes" {
+  for dark in [false, true] {
+    let layer = Layer::new()
+    let nodes : Array[view::View] = []
+    let chosen = signals::signal(-1)
+    let t = case(fn(p) {
+      layer_node(p, layer)
+      nodes.push(dropdown_node(p, layer, ["First", "Second"], chosen, label="Order", width=180.0))
+    }, dark~)
+    t.tab()
+    t.key(ui::key_enter)
+    t.run_shown(400.0)
+    debug_assert(t.query(.MenuItemRadio, label="Second") is Some(_), "keyboard opens dropdown")
+    t.key(ui::key_escape)
+    t.run_shown(400.0)
+    debug_assert(t.query(.MenuItemRadio, label="Second") is None && signals::untracked(fn() { nodes[0].focus_shown() }), "Escape restores visible trigger focus")
+    t.dispose()
+  }
+}
+
+test "toggle chip follows selection, pointer and disabled changes" {
+  for dark in [false, true] {
+    let active = signals::signal(false)
+    let off = signals::signal(false)
+    let t = case(fn(p) {
+      let _ = toggle_chip_node(p, fn() { "Pinned" }, fn() { active.get() }, fn(value) { active.set(value) },
+        disabled=fn() { off.get() }, fn(b, _control) { let _ = b.width(.Is(Some(80.0))) })
+    }, dark~)
+    let r = rect_of(t, .Button, "Pinned")
+    debug_assert(r.3 == 28.0 && chrome_ground(t, r) == colors_at(dark).bg_secondary, "resting chip")
+    t.move_to(r.0 + 10.0, r.1 + 10.0)
+    t.run_shown(100.0)
+    debug_assert(chrome_ground(t, r) == toggle_chip_ground(0.0, 1.0), "pointer wash")
+    t.click(.Button, label="Pinned")
+    t.move_to(5.0, 5.0)
+    t.run_shown(100.0)
+    debug_assert(active.get() && chrome_ground(t, r) == colors_at(dark).bg_active, "selected fill")
+    off.set(true)
+    t.run_shown(100.0)
+    t.tap(r.0 + 10.0, r.1 + 10.0)
+    debug_assert(active.get() && t.get(.Button, label="Pinned").disabled, "cannot toggle while disabled")
+    t.dispose()
+  }
+}
+
+test "filter chip blends its fill and keeps the clear action separate" {
+  for dark in [false, true] {
+    let selected = signals::signal(0.0)
+    let hits = signals::ref_new(0)
+    let t = case(fn(p) {
+      let _ = filter_chip_node(p, fn() { "Filter" }, fn() { selected.get() },
+        fn(_unused) { hits.v = hits.v + 1; selected.set(1.0) },
+        fn(b, _control) { let _ = b.width(.Is(Some(80.0))) },
+        clear=fn(pill) { let _ = close_button_node(pill, fn() { "Reset" }, fn() { selected.set(0.0) }, size=.CloseSm) })
+    }, dark~)
+    let (x, y, w, h) = rect_of(t, .Button, "Filter")
+    let r = (x, y, w + rect_of(t, .Button, "Reset").2, h)
+    let c = colors_at(dark)
+    debug_assert(chrome_ground(t, r) == c.bg_primary, "resting pill")
+    t.move_to(x + 10.0, y + 10.0)
+    t.run_shown(100.0)
+    debug_assert(chrome_ground(t, r) == over_ground(c.bg_secondary_hover, c.bg_primary), "hover wash")
+    t.click(.Button, label="Filter")
+    t.move_to(5.0, 5.0)
+    t.run_shown(100.0)
+    debug_assert(chrome_ground(t, r) == c.bg_active, "selected pill")
+    t.click(.Button, label="Reset")
+    t.run_shown(100.0)
+    debug_assert(hits.v == 1 && selected.get() == 0.0, "clear does not press the trigger")
+    t.dispose()
+  }
+}
+
+test "standalone checkbox traces its caller and lets the host own focus painting" {
+  for dark in [false, true] {
+    for size in [ControlSize::ControlSm, ControlSize::ControlMd] {
+      set_dark(Some(dark))
+      let side = if size == ControlSize::ControlSm { 16.0 } else { 20.0 }
+      let corner = if size == ControlSize::ControlSm { comma_tokens::radius_xs } else { comma_tokens::radius_md }
+      let nodes : Array[view::View] = []
+      let t = ui::Tester::tree(fn(root) {
+        let _ = root.box(fn(page) {
+          let _ = page.fill().lines_up(.Is(Some(.Start))).padding(.Is((20.0, 20.0, 20.0, 20.0)))
+          nodes.push(check_node(page, fn() { false }, fn(_unused) { () }, fn() { "Mark" }, size~, loc="list:42", focus_ring=false))
+        })
+      }, keeps_sources=true, theme=ui_theme, dark~, platform=0)
+      let box = nodes[0]
+      let steps = box.tree.sources_of(box.id())
+      debug_assert(steps.length() > 0 && steps[0].made_for == "list:42", "caller location")
+      let r = rect_of(t, .Checkbox, "Mark")
+      debug_assert(r.2 == side && r.3 == side, "hit bounds match the visible box")
+      t.tab()
+      t.run_shown(100.0)
+      let mut found = false
+      for d in t.drawn() {
+        if d.w == side && d.h == side {
+          debug_assert(d.ring.0 == 0.0, "host owns the focus ring")
+          if d.radius == corner && d.ground == colors_at(dark).main_panel_bg { found = true }
+        }
+      }
+      debug_assert(found && signals::untracked(fn() { box.focus_shown() }), "correct corner and keyboard focus")
+      t.dispose()
+    }
+  }
+}

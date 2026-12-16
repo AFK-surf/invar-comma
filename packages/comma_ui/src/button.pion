@@ -232,12 +232,51 @@ pub fn button_chrome_decorate(
   v.radius(.Is(radius))
   .gradient(.By(fn() { if surface == Surface::Lit && live() && pressed() == 0.0 { Some(surface_sheen()) } else { None } }))
   .inset_shadows(.By(fn() { if surface != Surface::Bare && live() { surface_insets(surface, pressed() > 0.0, is_dark()) } else { [] } }))
-  .edge(.By(fn() {
-    let ink = edge_color()
-    if ink == 0L { (0.0, 0L) } else { (comma_tokens::border_width_default, ink) }
-  }))
+  .edge(.By(fn() { button_outline(edge_color()) }))
   .shadow(.By(fn() { if live() && edge_color() != 0L { elevation_shadow(.Xs) } else { (0.0, 0.0, 0L) } }))
   .shadow_outside(.Is(shadow_outside))
+}
+
+// The hierarchy button also uses this shell, with a layered face and a size-dependent press scale.
+fn button_shell(parent : view::View, label : () -> String, press : (view::View) -> Unit, disabled : () -> Bool, hold? : headless::Hold, loc~ : String = "", body : (view::View, headless::Button) -> Unit) -> view::View {
+  headless::button(made_for=loc, parent, label, press, disabled~, hold?=hold, fn(v, b) {
+    let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle)))
+    body(v, b)
+  })
+}
+
+/// A custom button owns its fill and content. Omit pressed for native press feedback.
+/// Bare surfaces may have an outline but never cast a shadow.
+pub fn button_control_node(
+  parent : view::View,
+  label : () -> String,
+  press : (view::View) -> Unit,
+  surface : Surface,
+  ground : () -> Int64,
+  edge_color~ : () -> Int64 = fn() { 0L },
+  live~ : () -> Bool = fn() { true },
+  pressed? : () -> Double,
+  disabled~ : () -> Bool = fn() { false },
+  radius~ : Double = comma_tokens::radius_md,
+  shadow_outside~ : Bool = true,
+  hold? : headless::Hold,
+  loc~ : String = "",
+  body : (view::View, headless::Button) -> Unit,
+) -> view::View {
+  button_shell(parent, label, press, disabled, hold?=hold, loc~, fn(v, b) {
+    let _ = v.ground(.By(ground))
+    if surface == Surface::Bare {
+      let _ = v.radius(.Is(radius)).edge(.By(fn() { button_outline(edge_color()) }))
+    } else {
+      let progress = pressed.unwrap_or(fn() { if v.pressed() { 1.0 } else { 0.0 } })
+      let _ = button_chrome_decorate(v, surface, live=fn() { !disabled() && live() }, pressed=progress, edge_color~, radius~, shadow_outside~)
+    }
+    body(v, b)
+  })
+}
+
+fn button_outline(ink : Int64) -> (Double, Int64) {
+  if ink == 0L { (0.0, 0L) } else { (comma_tokens::border_width_default, ink) }
 }
 
 fn is_link(h : Hierarchy) -> Bool {
@@ -288,7 +327,7 @@ pub fn button_node(
   let link = is_link(hierarchy)
   let corner = corner.unwrap_or(if icon_only { comma_tokens::radius_sm } else { comma_tokens::radius_md })
   let build_btn = fn(host : view::View) -> view::View {
-    headless::button(host, label, fn(_v : view::View) { press() }, disabled=is_disabled, fn(v : view::View, _b : headless::Button) -> Unit {
+    button_shell(host, label, fn(_v : view::View) { press() }, is_disabled, fn(v : view::View, _b : headless::Button) -> Unit {
       if full_width {
         let _ = v.fills_across(view::Live::Is(true))
       }
@@ -372,8 +411,6 @@ pub fn button_node(
         }
       }
       let _ = v
-      .row(view::Live::Is(true))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
       .lies_along(view::Live::Is(view::Lies::Middle))
       .gap(view::Live::Is(if icon_only { 0.0 } else { tw(1.0) }))
       .shrink(view::Live::Is(0.0))

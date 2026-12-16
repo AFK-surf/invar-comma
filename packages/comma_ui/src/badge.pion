@@ -265,3 +265,79 @@ pub fn toggle_chip_ground(
   let h = clamp01(hand)
   if h <= 0.0 { base } else { over_ground(alpha(hover, h), base) }
 }
+
+/// A button with pressed semantics. Custom paint callbacks can follow continuous animation progress.
+pub fn toggle_chip_node(
+  parent : view::View,
+  label : () -> String,
+  active : () -> Bool,
+  toggle : (Bool) -> Unit,
+  disabled~ : () -> Bool = fn() { false },
+  min_height~ : Double = 28.0,
+  padding~ : (Double, Double, Double, Double) = (10.0, 2.0, 10.0, 2.0),
+  gap~ : Double = comma_tokens::space_xs,
+  radius~ : Double = comma_tokens::radius_md,
+  ground? : () -> Int64,
+  edge~ : () -> (Double, Int64) = fn() { surface_hairline() },
+  shadow~ : () -> (Double, Double, Int64) = fn() { elevation_shadow(.Xs) },
+  shadow_outside~ : Bool = false,
+  focus_ring~ : Bool = true,
+  loc~ : String = "",
+  body : (view::View, headless::Toggle) -> Unit,
+) -> view::View {
+  headless::toggle(made_for=loc, parent, .Button, label, active, toggle, disabled~, fn(b, control) {
+    let fill = ground.unwrap_or(fn() {
+      if disabled() { colors().bg_disabled } else {
+        toggle_chip_ground(if active() { 1.0 } else { 0.0 }, if lit(b, fn() { true }) { 1.0 } else { 0.0 })
+      }
+    })
+    let _ = b.row(.Is(true)).lines_up(.Is(Some(.Middle))).min_height(.Is(Some(min_height)))
+    .padding(.Is(padding)).gap(.Is(gap)).radius(.Is(radius)).shrink(.Is(0.0))
+    .cursor(.By(fn() { interactive_cursor(disabled~) }))
+    .ground(.By(fill)).edge(.By(edge)).shadow(.By(shadow)).shadow_outside(.Is(shadow_outside))
+    body(b, control)
+    if focus_ring { ring_node(b) }
+  })
+}
+
+/// The returned pill owns the outline. A clear slot mounts beside the main button
+/// so its action and keyboard focus remain independent.
+pub fn filter_chip_node(
+  parent : view::View,
+  label : () -> String,
+  picked : () -> Double,
+  press : (view::View) -> Unit,
+  hot? : () -> Double,
+  disabled~ : () -> Bool = fn() { false },
+  min_height~ : Double = 28.0,
+  padding~ : (Double, Double, Double, Double) = (10.0, 2.0, 10.0, 2.0),
+  gap~ : Double = comma_tokens::space_xs,
+  radius~ : Double = comma_tokens::radius_sm,
+  ground~ : () -> Int64 = fn() { colors().bg_primary },
+  selected_ground~ : () -> Int64 = fn() { colors().bg_active },
+  hover~ : () -> Int64 = fn() { colors().bg_secondary_hover },
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  selected_edge~ : () -> Int64 = fn() { colors().border_secondary },
+  edge_w~ : Double = comma_tokens::border_width_default,
+  focus_ring~ : Bool = true,
+  loc~ : String = "",
+  body : (view::View, headless::Button) -> Unit,
+  clear? : (view::View) -> Unit,
+) -> view::View {
+  parent.box(made_for=loc, fn(pill) {
+    let _ = pill.row(.Is(true)).lines_up(.Is(Some(.Middle))).shrink(.Is(0.0))
+    let hand = hot.unwrap_or(fn() { if pill.pointed_in() { 1.0 } else { 0.0 } })
+    let wash = fn(base : () -> Int64) -> Int64 {
+      let h = if disabled() { 0.0 } else { clamp01(hand()) }
+      if h > 0.0 { over_ground(alpha(hover(), h), base()) } else { base() }
+    }
+    let _ = filter_chip_decorate(pill, picked, ground=fn() { wash(ground) }, selected_ground=fn() { wash(selected_ground) }, edge_color~, selected_edge~, edge_w~, radius~)
+    let _ = button_shell(pill, label, press, disabled, loc~, fn(b, control) {
+      let _ = b.min_height(.Is(Some(min_height))).padding(.Is(padding)).gap(.Is(gap)).radius(.Is(radius))
+      .cursor(.By(fn() { interactive_cursor(disabled~) }))
+      body(b, control)
+      if focus_ring { ring_node(b) }
+    })
+    if clear is Some(slot) { slot(pill) }
+  })
+}
