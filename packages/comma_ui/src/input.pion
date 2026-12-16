@@ -32,6 +32,7 @@ pub fn input_frame_decorate(
   flat~ : Bool = false,
   radius~ : () -> Double = fn() { comma_tokens::radius_md },
   edge_override? : () -> Option[(Double, Int64)],
+  active~ : () -> Bool = fn() { true },
 ) -> view::View {
   face(
     f,
@@ -52,7 +53,7 @@ pub fn input_frame_decorate(
         }
       }
     },
-    shadow=fn() { if flat { [] } else { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) } },
+    shadow=fn() { if flat || !active() { [] } else { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) } },
   )
   // (focused: the 4px focus ring round it, brand or error)
   f.ring(view::Live::By(fn() {
@@ -60,11 +61,11 @@ pub fn input_frame_decorate(
   }))
 }
 
-/// A search field with a live corner radius and a single outer shadow.
-pub fn search_field_decorate(v : view::View, radius~ : () -> Double = fn() { comma_tokens::radius_md }, edge_color~ : () -> Int64 = fn() { colors().border_primary }) -> view::View {
+/// A search field with a live corner radius and an optional shadow.
+pub fn search_field_decorate(v : view::View, radius~ : () -> Double = fn() { comma_tokens::radius_md }, edge_color~ : () -> Int64 = fn() { colors().border_primary }, shadow_outside~ : Bool = true, shadow~ : Bool = true) -> view::View {
   v.radius(.By(radius)).ground(.By(fn() { colors().bg_primary }))
   .edge(.By(fn() { (comma_tokens::border_width_default, edge_color()) }))
-  .shadow(.By(fn() { elevation_shadow(.Xs) })).shadow_outside(.Is(true))
+  .shadow(.By(fn() { if shadow { elevation_shadow(.Xs) } else { (0.0, 0.0, 0L) } })).shadow_outside(.Is(shadow_outside))
 }
 
 ///|
