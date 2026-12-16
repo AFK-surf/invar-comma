@@ -262,13 +262,21 @@ pub fn segmented_control_node[T : Eq](
   dark? : Bool,
   ancestor_scale~ : () -> (Double, Double) = fn() { (1.0, 1.0) },
   loc~ : String = "",
+  wrap~ : Bool = true,
+  shrink_zero~ : Bool = true,
+  align_middle~ : Bool = true,
+  on_view? : (view::View) -> Unit,
   body : (view::View, headless::RadioGroup[T], SegmentedTrack) -> Unit,
 ) -> SegmentedTrack {
+  // (`wrap=false`: the radio group sits straight in `parent`, without the outer row box; `shrink_zero` and
+  // `align_middle` drop the track's own `shrink(0)` / `lines_up(Middle)` for callers that lay it out themselves;
+  // `on_view` hands back the track view once it is built.)
   let tracks : Array[SegmentedTrack] = []
-  let _ = parent.box(made_for=loc, fn(outer) {
-    let _ = outer.row(.Is(true))
-    let _ = headless::radio_group(outer, label, chosen, pick, made_for=loc, fn(g, rg) {
-      let _ = g.row(.Is(true)).lines_up(.Is(Some(.Middle))).gap(.Is(gap)).padding(.Is(padding)).shrink(.Is(0.0))
+  let build = fn(host : view::View) {
+    let _ = headless::radio_group(host, label, chosen, pick, made_for=loc, fn(g, rg) {
+      let _ = g.row(.Is(true)).gap(.Is(gap)).padding(.Is(padding))
+      if align_middle { let _ = g.lines_up(.Is(Some(.Middle))) }
+      if shrink_zero { let _ = g.shrink(.Is(0.0)) }
       let _ = segmented_track_decorate(g, radius=track_radius, ground?=track_ground, dark?=dark)
       let fill = indicator_ground.unwrap_or(fn() {
         let night = match dark { Some(value) => value, None => is_dark() }
@@ -281,9 +289,18 @@ pub fn segmented_control_node[T : Eq](
       })
       let seg = segmented_indicator_node(g, fn() { key_of(chosen()) }, indicator_radius, fill, shadow=cast, ancestor_scale~)
       tracks.push(seg)
+      if on_view is Some(f) { f(g) }
       body(g, rg, seg)
     })
-  })
+  }
+  if wrap {
+    let _ = parent.box(made_for=loc, fn(outer) {
+      let _ = outer.row(.Is(true))
+      build(outer)
+    })
+  } else {
+    build(parent)
+  }
   tracks[0]
 }
 

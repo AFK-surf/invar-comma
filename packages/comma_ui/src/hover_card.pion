@@ -60,9 +60,11 @@ pub fn hover_card_surface_node(
   clips~ : Bool = true,
   in_node~ : Bool = false,
   layers? : () -> Array[comma_tokens::ShadowLayer],
+  level~ : Elevation = .Lg,
   loc~ : String = "",
   body : (view::View) -> Unit,
 ) -> view::View {
+  // (`level`: the elevation of the host surface drawn when no `layers` are given)
   let build = fn(c : view::View) -> Unit {
     let _ = c.padding(.Is(padding))
     match layers {
@@ -70,7 +72,7 @@ pub fn hover_card_surface_node(
         if clips { let _ = c.radius(.Is(radius)).clips(.Is(true)) }
         face(c, fn() { radius }, ground, edge=fn() { surface_hairline(color=edge_color) }, shadow=sh)
       }
-      None => { let _ = host_surface_decorate(c, level=.Lg, radius~, ground~, edge_color~, clips~) }
+      None => { let _ = host_surface_decorate(c, level~, radius~, ground~, edge_color~, clips~) }
     }
     body(c)
   }
