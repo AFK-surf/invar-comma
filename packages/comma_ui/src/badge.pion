@@ -252,3 +252,16 @@ pub fn filter_chip_decorate(
   .ground(.By(fn() { blend(ground, selected_ground) }))
   .edge(.By(fn() { (edge_w, blend(edge_color, selected_edge)) }))
 }
+
+/// Composite the pointer wash over the interpolated selection fill.
+pub fn toggle_chip_ground(
+  selected : Double,
+  hand : Double,
+  rest~ : Int64 = colors().bg_secondary,
+  selected_bg~ : Int64 = colors().bg_active,
+  hover~ : Int64 = colors().bg_secondary_hover,
+) -> Int64 {
+  let base = chooser_trigger_ground(selected, rest=rest, lit_bg=selected_bg)
+  let h = clamp01(hand)
+  if h <= 0.0 { base } else { over_ground(alpha(hover, h), base) }
+}

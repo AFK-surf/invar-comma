@@ -85,10 +85,47 @@ pub fn quiet_card_ground_style() -> ui::Style {
   ui::css("bg=Card border=B0_5 border_color=Line")
 }
 
+pub fn surface_hairline(edge_w~ : Double = comma_tokens::border_width_0_5, color~ : () -> Int64 = fn() { colors().border_primary }) -> (Double, Int64) {
+  (edge_w, color())
+}
+
+/// A filled card with a live outline. Leave the host geometry alone unless requested.
+pub fn raised_card_surface_decorate(
+  v : view::View,
+  ground~ : () -> Int64 = fn() { colors().bg_primary },
+  edge_w~ : Double = comma_tokens::border_width_0_5,
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  radius? : Double,
+  clips? : Bool,
+) -> view::View {
+  if radius is Some(r) { let _ = v.radius(.Is(r)) }
+  if clips is Some(c) { let _ = v.clips(.Is(c)) }
+  v.ground(.By(ground)).edge(.By(fn() { surface_hairline(edge_w=edge_w, color=edge_color) }))
+}
+
+pub fn chooser_trigger_ground(lit : Double, rest~ : Int64 = colors().bg_secondary, lit_bg~ : Int64 = colors().bg_primary) -> Int64 {
+  let k = clamp01(lit)
+  if k <= 0.0 { rest } else if k >= 1.0 { lit_bg } else { mix(lit_bg, k, rest) }
+}
+
+pub fn chooser_trigger_decorate(
+  v : view::View,
+  lit : () -> Double,
+  radius~ : Double = comma_tokens::radius_md,
+  rest~ : () -> Int64 = fn() { colors().bg_secondary },
+  lit_bg~ : () -> Int64 = fn() { colors().bg_primary },
+  edge_w~ : Double = comma_tokens::border_width_0_5,
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  level~ : Elevation = Xs,
+  shadow_outside~ : Bool = false,
+) -> view::View {
+  raised_card_surface_decorate(v, radius=radius, ground=fn() { chooser_trigger_ground(lit(), rest=rest(), lit_bg=lit_bg()) }, edge_w=edge_w, edge_color=edge_color)
+  .shadow(.By(fn() { elevation_shadow(level) })).shadow_outside(.Is(shadow_outside))
+}
+
 pub fn card_tile_decorate(v : view::View, ground~ : () -> Int64 = fn() { ui::tree_theme().color(.Card) }, edge_w~ : Double = comma_tokens::border_width_0_5, edge_color~ : () -> Int64 = fn() { ui::tree_theme().color(.Line) }, radius? : Double, max_width? : Double) -> view::View {
-  if radius is Some(value) { let _ = v.radius(.Is(value)) }
   if max_width is Some(width) { let _ = v.max_width(.Is(Some(width))) }
-  v.ground(.By(ground)).edge(.By(fn() { (edge_w, edge_color()) }))
+  raised_card_surface_decorate(v, ground=ground, edge_w=edge_w, edge_color=edge_color, radius?=radius)
 }
 
 pub fn attachment_pill_decorate(

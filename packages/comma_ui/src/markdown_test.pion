@@ -203,3 +203,13 @@ test "chat bubble: Mine right-aligned brand fill vs Others left-aligned message 
   debug_assert(saw_mine_bg && saw_other_bg, "Mine uses bg_brand_solid (>=50px min width) and Others uses markdown_bg_message")
   t.dispose()
 }
+
+test "inline code accepts a palette override or follows the current theme" {
+  let previous = dark_override()
+  for dark in [false, true] {
+    set_dark(Some(dark))
+    debug_assert(inline_code_ground(dark=false) == 0xF1F1F2FFL && inline_code_ground(dark=true) == 0x26282BFFL, "explicit palette")
+    debug_assert(inline_code_ground() == inline_code_ground(dark=dark), "implicit palette")
+  }
+  set_dark(previous)
+}
