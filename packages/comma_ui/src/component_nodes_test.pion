@@ -1,0 +1,187 @@
+import "comma_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "field frames retain the live edge, disabled opacity, search surface and flat rule" {
+  for dark in [false, true] {
+    let invalid = signals::signal(false)
+    let writing = signals::signal(false)
+    let off = signals::signal(false)
+    let c = colors_at(dark)
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      let size = fn(v : view::View) { let _ = v.width(.Is(Some(120.0))) }
+      nodes.push(input_frame_node(p, fn() { writing.get() }, invalid=fn() { invalid.get() }, disabled=fn() { off.get() }, min_height=fn() { Some(40.0) }, size))
+      nodes.push(input_frame_node(p, fn() { false }, search=true, radius=12.0, height=fn() { Some(36.0) }, size))
+      nodes.push(input_frame_node(p, fn() { true }, flat=true, height=fn() { Some(32.0) }, size))
+      nodes.push(input_frame_node(p, fn() { true }, ground=fn() { c.bg_secondary }, edge=fn() { (3.0, c.border_primary) },
+        shadow=fn() { (3.0, 2.0, c.border_primary) }, ring=fn() { (0.0, 0.0, 0L) }, height=fn() { Some(35.0) }, size))
+    }, dark~)
+    let frame = nodes[0].rect()
+    let check = fn(edge : (Double, Int64)) {
+      debug_assert(drawn_in(t, frame, fn(d) { d.edge == edge && d.h == 40.0 }) is Some(_), "field edge")
+    }
+    check((1.0, c.border_primary))
+    debug_assert(drawn_in(t, nodes[1].rect(), fn(d) { d.radius == 12.0 && d.h == 36.0 && d.shadow == elevation_shadow(.Xs, dark~) }) is Some(_), "search")
+    debug_assert(drawn_in(t, nodes[2].rect(), fn(d) { d.ground == c.border_primary && d.h <= 1.0 && d.w == 120.0 }) is Some(_), "bottom rule")
+    debug_assert(drawn_in(t, nodes[3].rect(), fn(d) { d.ground == c.bg_secondary && d.edge.0 == 3.0 && d.shadow.0 == 3.0 && d.ring.0 == 0.0 }) is Some(_), "custom paint")
+    invalid.set(true)
+    t.run_shown(100.0)
+    check((1.0, c.border_error))
+    writing.set(true)
+    t.run_shown(100.0)
+    check((2.0, c.border_error_solid))
+    invalid.set(false)
+    t.run_shown(100.0)
+    check((2.0, c.border_brand))
+    writing.set(false)
+    off.set(true)
+    t.run_shown(100.0)
+    debug_assert(drawn_in(t, frame, fn(d) { d.ground == c.bg_disabled && near(d.alpha, 0.6, by=0.01) }) is Some(_), "disabled")
+    t.dispose()
+  }
+}
+
+test "custom and labelled segmented controls move their own indicators" {
+  for dark in [false, true] {
+    let chosen = signals::signal("left")
+    let index = signals::signal(0)
+    let tracks : Array[SegmentedTrack] = []
+    let t = case(fn(p) {
+      tracks.push(segmented_control_node(p, fn() { "Position" }, fn() { chosen.get() }, fn(key : String) { chosen.set(key) },
+        fn(key : String) { "slot-" + key }, indicator_radius=fn() { 5.0 }, fn(g, rg, track) {
+          for value in ["left", "right"] {
+            let key = value
+            let item = rg.item(g, fn() { key }, fn() { key }, fn(v, _it) {
+              let _ = v.width(.Is(Some(64.0))).height(.Is(Some(30.0)))
+            })
+            track.register("slot-" + key, item)
+          }
+      }))
+      tracks.push(segmented_button_group_node(p, ["First", "Last"], index, label="Order"))
+    }, dark~)
+    t.run_for(100.0)
+    let c = colors_at(dark)
+    for track in tracks {
+      debug_assert(track.is_ready(), "indicator mounted")
+      debug_assert(chrome_ground(t, track.indicator_view().rect()) == (if dark { c.bg_quaternary } else { c.bg_primary }), "indicator palette")
+    }
+    t.click(.Radio, label="right")
+    t.run_for(320.0)
+    t.click(.Radio, label="Last")
+    t.run_for(320.0)
+    debug_assert(chosen.get() == "right" && index.get() == 1, "independent selections")
+    for pair in [(0, "right"), (1, "Last")] {
+      let pill = tracks[pair.0].indicator_view().rect()
+      let target = rect_of(t, .Radio, pair.1)
+      debug_assert(near(pill.0, target.0, by=1.0) && near(pill.2, target.2, by=1.0), "indicator aligned")
+    }
+    t.dispose()
+  }
+}
+
+test "tooltip and preview surfaces keep the palette and their floating roles" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let layer = Layer::new()
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      layer_node(p, layer)
+      nodes.push(tooltip_surface_node(p, fn(v) { let _ = text_node(v, fn() { "Hint" }) }))
+      nodes.push(hover_card_surface_node(p, fn(v) { let _ = text_node(v, fn() { "Card" }) }))
+      let hint = button_node(p, fn() { "Help" }, fn() { () })
+      tooltip_node(layer, hint, fn() { "Details" }, delay=0.0)
+      let anchor = button_node(p, fn() { "Inspect" }, fn() { () })
+      hover_card_node(layer, anchor, fn(v) { let _ = text_node(v, fn() { "Content" }) }, delay=0.0)
+    }, dark~)
+    debug_assert(drawn_in(t, nodes[0].rect(), fn(d) { d.ground == c.tooltip_bg && d.edge == (0.5, c.tooltip_border) }) is Some(_), "bubble paint")
+    debug_assert(drawn_in(t, nodes[1].rect(), fn(d) { d.ground == c.bg_popup_primary && d.edge == (0.5, c.border_primary) && d.shadow == elevation_shadow(.Lg, dark~) }) is Some(_), "card paint")
+    let hover = fn(label : String) {
+      let r = rect_of(t, .Button, label)
+      t.move_to(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+      t.run_shown(500.0)
+    }
+    hover("Help")
+    debug_assert(chrome_ground(t, rect_of(t, .Tooltip, "Details")) == c.tooltip_bg, "floating hint")
+    hover("Inspect")
+    debug_assert(t.query(.Tooltip, label="Details") is None && t.find("Content") is Some(_), "handoff")
+    debug_assert(chrome_ground(t, rect_of(t, .Group, "Preview")) == c.bg_popup_primary, "floating preview")
+    t.move_to(5.0, 5.0)
+    t.run_shown(500.0)
+    t.dispose()
+  }
+}
+
+test "icon and send buttons expose fixed targets and suppress disabled presses" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let off = signals::signal(false)
+    let hits = signals::ref_new(0)
+    let t = case(fn(p) {
+      let press = fn(_v : view::View) { hits.v = hits.v + 1 }
+      let _ = icon_button_control_node(p, fn() { "Icon" }, press, width=40.0, height=32.0, disabled=fn() { off.get() },
+        ground=fn() { c.bg_secondary }, fn(_v, _b) { () })
+      let _ = send_button_node(p, fn() { "Send" }, press, width=36.0, disabled=fn() { off.get() }, fn(v, _b, ink) {
+        let _ = v.box(fn(mark) { let _ = mark.width(.Is(Some(10.0))).height(.Is(Some(10.0))).ground(.By(ink)).points(.Is(false)) })
+      })
+    }, dark~)
+    let icon = rect_of(t, .Button, "Icon")
+    let send = rect_of(t, .Button, "Send")
+    debug_assert(icon.2 == 40.0 && icon.3 == 32.0 && chrome_ground(t, icon) == c.bg_secondary, "fixed icon")
+    debug_assert(send.2 == 36.0 && send.3 == 36.0 && chrome_ground(t, send) == c.bg_brand_solid, "square send")
+    let check_ink = fn(ink : Int64) {
+      debug_assert(drawn_in(t, send, fn(d) { d.w == 10.0 && d.ground == ink }) is Some(_), "live glyph color")
+    }
+    check_ink(c.text_white)
+    t.click(.Button, label="Icon")
+    t.move_to(send.0 + 8.0, send.1 + 8.0)
+    t.run_shown(350.0)
+    debug_assert(chrome_ground(t, send) == c.bg_brand_solid_hover, "hover")
+    t.click(.Button, label="Send")
+    off.set(true)
+    t.run_shown(350.0)
+    check_ink(c.text_tertiary)
+    debug_assert(chrome_ground(t, send) == c.bg_quaternary, "disabled fill")
+    t.tap(icon.0 + 8.0, icon.1 + 8.0)
+    t.tap(send.0 + 8.0, send.1 + 8.0)
+    debug_assert(hits.v == 2 && t.get(.Button, label="Send").disabled && t.get(.Button, label="Icon").disabled, "disabled")
+    t.dispose()
+  }
+}
+
+test "notice outline reacts to expansion and failure while attachment icons remain optional" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let open = signals::signal(false)
+    let failed = signals::signal(false)
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      let content = fn(v : view::View) {
+        let _ = v.box(fn(mark) { let _ = mark.width(.Is(Some(40.0))).height(.Is(Some(12.0))) })
+      }
+      nodes.push(notice_pill_node(p, fn() { open.get() }, failed=fn() { failed.get() }, content))
+      nodes.push(attachment_pill_node(p, icon=fn(_slot) { () }, content))
+      nodes.push(attachment_pill_node(p, content))
+    }, dark~)
+    let full = nodes[1].rect()
+    let plain = nodes[2].rect()
+    debug_assert(full.2 == plain.2 + 26.0 && full.3 == 30.0 && plain.3 == 22.0, "one optional icon and gap")
+    debug_assert(chrome_ground(t, full) == c.bg_secondary && chrome_ground(t, plain) == c.bg_secondary, "attachment palette")
+    debug_assert(drawn_in(t, full, fn(d) { d.w == 20.0 && d.h == 20.0 && d.ground == c.bg_secondary_hover }) is Some(_), "icon box")
+    let check = fn(edge : (Double, Int64)) {
+      debug_assert(drawn_in(t, nodes[0].rect(), fn(d) { d.ground == c.bg_secondary && d.edge == edge }) is Some(_), "notice edge")
+    }
+    check((0.0, 0L))
+    open.set(true)
+    t.run_shown(100.0)
+    check((1.0, c.border_primary))
+    failed.set(true)
+    t.run_shown(100.0)
+    check((1.0, alpha(c.border_error, 0.28)))
+    open.set(false)
+    t.run_shown(100.0)
+    check((0.0, 0L))
+    t.dispose()
+  }
+}

@@ -181,3 +181,32 @@ pub fn outlined_notice_edge(open : () -> Bool, failed : () -> Bool, edge_color~ 
   if !open() { return (0.0, 0L) }
   (edge_w, if failed() { failed_edge() } else { edge_color() })
 }
+
+/// A bounded attachment row. No icon slot or gap is reserved without a leading icon.
+pub fn attachment_pill_node(
+  parent : view::View,
+  icon? : (view::View) -> Unit,
+  icon_ground~ : () -> Int64 = fn() { colors().bg_secondary_hover },
+  icon_side~ : Double = 20.0,
+  icon_radius~ : Double = comma_tokens::radius_xs,
+  ground~ : () -> Int64 = fn() { colors().bg_secondary },
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  edge_w~ : Double = comma_tokens::border_width_default,
+  radius~ : Double = comma_tokens::radius_md,
+  max_width~ : Double = 280.0,
+  gap~ : Double = 6.0,
+  padding~ : (Double, Double, Double, Double) = (8.0, 5.0, 8.0, 5.0),
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  parent.box(made_for=loc, fn(v) {
+    let _ = attachment_pill_decorate(v, ground~, edge_color~, edge_w~, radius~, max_width~, gap~, padding~)
+    if icon is Some(draw) {
+      let _ = v.box(fn(slot) {
+        let _ = attachment_pill_icon_box_decorate(slot, ground=icon_ground, side=icon_side, radius=icon_radius)
+        draw(slot)
+      })
+    }
+    body(v)
+  })
+}

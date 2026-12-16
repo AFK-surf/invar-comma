@@ -27,57 +27,76 @@ fn panel_look(p : view::View, e : Eased, corner : Double, ground : () -> Int64, 
   .alpha(view::Live::By(fn() { let s = e.shown(p); if s < 0.0 { 0.0 } else if s > 1.0 { 1.0 } else { s } }))
 }
 
+/// A pointer-transparent bubble. Use in_node for an already positioned layer slot.
+pub fn tooltip_surface_node(
+  parent : view::View,
+  has_supporting~ : () -> Bool = fn() { false },
+  max_width~ : Double = 320.0,
+  radius~ : Double = comma_tokens::radius_md,
+  ground~ : () -> Int64 = fn() { colors().tooltip_bg },
+  in_node~ : Bool = false,
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  let build = fn(t : view::View) -> Unit {
+    let _ = t
+    .padding(view::Live::By(fn() {
+      let py = if has_supporting() { comma_tokens::space_md } else { comma_tokens::space_xs }
+      (comma_tokens::space_md, py, comma_tokens::space_md, py)
+    }))
+    .max_width(view::Live::Is(Some(max_width)))
+    .points(view::Live::Is(false))
+    face(t, fn() { radius }, ground, edge=fn() { (comma_tokens::border_width_0_5, colors().tooltip_border) }, shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) })
+    body(t)
+  }
+  if in_node { build(parent); parent } else { parent.box(made_for=loc, build) }
+}
+
 // (TooltipBubble.tsx in `t`, as far in as `e` is; `shortcut` its keys after its words, `gap-xs`: each a keycap
 // `rounded-xs bg-tooltip-shortcut-bg text-[length:calc(var(--text-xs)*0.9)] font-medium leading-none
 // text-tooltip-shortcut-text`, `gap-xxs` apart, one character `size-[calc(18px*0.9)]`, longer `h-[calc(18px*0.9)]
 // min-w-[calc(18px*0.9)] px-xs`; optional `supporting` under it in `text-tooltip-supporting-text`)
 fn tooltip_bubble(t : view::View, e : Eased, label : () -> String, shortcut~ : Array[String] = [], supporting~ : () -> String = fn() { "" }, instant_open~ : () -> Bool = fn() { false }, instant_close~ : () -> Bool = fn() { false }) -> Unit {
   let has_supporting = fn() { supporting() != "" }
-  let _ = t
-  .padding(view::Live::By(fn() {
-    let py = if has_supporting() { comma_tokens::space_md } else { comma_tokens::space_xs }
-    (comma_tokens::space_md, py, comma_tokens::space_md, py)
-  }))
-  .max_width(view::Live::Is(Some(320.0)))
-  .points(view::Live::Is(false))
-  .says(view::Live::By(fn() { if instant_close() { None } else { Some(view::said(view::Role::Tooltip, label=label())) } }))
-  face(t, fn() { comma_tokens::radius_md }, fn() { colors().tooltip_bg }, edge=fn() { (comma_tokens::border_width_0_5, colors().tooltip_border) }, shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) })
-  let from = comma_tokens::motion_scale_tooltip_enter
-  let shown = fn() { if instant_close() { 0.0 } else if instant_open() { 1.0 } else { e.shown(t) } }
-  let _ = t
-  .scale(view::Live::By(fn() { from + (1.0 - from) * shown() }))
-  .alpha(view::Live::By(fn() { let s = shown(); if s < 0.0 { 0.0 } else if s > 1.0 { 1.0 } else { s } }))
-  let _ = t.box(fn(row : view::View) -> Unit {
-    let _ = row.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(comma_tokens::space_xs)).min_width(view::Live::Is(Some(0.0)))
-    let _ = row.box(fn(w : view::View) -> Unit {
-      let _ = w.min_width(view::Live::Is(Some(0.0))).shrink(view::Live::Is(1.0)).words(view::Live::By(label), look=words_in(comma_tokens::type_mini, weight=comma_tokens::weight_medium, wrap=true)).ink(view::Live::By(fn() { colors().tooltip_text }))
-    })
-    if shortcut.length() > 0 {
-      let side = 18.0 * 0.9
-      let role = comma_tokens::TypeRole::{ size: comma_tokens::type_mini.size * 0.9, line: comma_tokens::type_mini.size * 0.9, tracking: 0.0 }
-      let _ = row.box(fn(keys : view::View) -> Unit {
-        let _ = keys.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(comma_tokens::space_xxs)).shrink(view::Live::Is(0.0))
-        for k in shortcut {
-          let key = k
-          let wide = key.length() > 1
-          let _ = keys.box(fn(cap : view::View) -> Unit {
-            let _ = cap.height(view::Live::Is(Some(side))).min_width(view::Live::Is(Some(side))).padding(view::Live::Is((if wide { comma_tokens::space_xs } else { 0.0 }, 0.0, if wide { comma_tokens::space_xs } else { 0.0 }, 0.0))).radius(view::Live::Is(comma_tokens::radius_xs)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
-            .ground(view::Live::By(fn() { colors().tooltip_shortcut_bg }))
-            let _ = cap.box(fn(w : view::View) -> Unit {
-              let _ = w.words(view::Live::Is(key), look=words_in(role, weight=comma_tokens::weight_medium)).ink(view::Live::By(fn() { colors().tooltip_shortcut_text }))
-            })
-          })
-        }
+  let _ = tooltip_surface_node(t, in_node=true, has_supporting~, fn(t) {
+    let _ = t.says(view::Live::By(fn() { if instant_close() { None } else { Some(view::said(view::Role::Tooltip, label=label())) } }))
+    let from = comma_tokens::motion_scale_tooltip_enter
+    let shown = fn() { if instant_close() { 0.0 } else if instant_open() { 1.0 } else { e.shown(t) } }
+    let _ = t
+    .scale(view::Live::By(fn() { from + (1.0 - from) * shown() }))
+    .alpha(view::Live::By(fn() { let s = shown(); if s < 0.0 { 0.0 } else if s > 1.0 { 1.0 } else { s } }))
+    let _ = t.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(comma_tokens::space_xs)).min_width(view::Live::Is(Some(0.0)))
+      let _ = row.box(fn(w : view::View) -> Unit {
+        let _ = w.min_width(view::Live::Is(Some(0.0))).shrink(view::Live::Is(1.0)).words(view::Live::By(label), look=words_in(comma_tokens::type_mini, weight=comma_tokens::weight_medium, wrap=true)).ink(view::Live::By(fn() { colors().tooltip_text }))
       })
-    }
-  })
-  t.show(has_supporting, fn(s : view::View) -> Unit {
-    let _ = s
-    .margin(view::Live::Is((0.0, comma_tokens::space_xxs, 0.0, 0.0)))
-    .min_width(view::Live::Is(Some(0.0)))
-    .shrink(view::Live::Is(1.0))
-    .words(view::Live::By(supporting), look=words_in(comma_tokens::type_mini, wrap=true))
-    .ink(view::Live::By(fn() { colors().tooltip_supporting_text }))
+      if shortcut.length() > 0 {
+        let side = 18.0 * 0.9
+        let role = comma_tokens::TypeRole::{ size: comma_tokens::type_mini.size * 0.9, line: comma_tokens::type_mini.size * 0.9, tracking: 0.0 }
+        let _ = row.box(fn(keys : view::View) -> Unit {
+          let _ = keys.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(comma_tokens::space_xxs)).shrink(view::Live::Is(0.0))
+          for k in shortcut {
+            let key = k
+            let wide = key.length() > 1
+            let _ = keys.box(fn(cap : view::View) -> Unit {
+              let _ = cap.height(view::Live::Is(Some(side))).min_width(view::Live::Is(Some(side))).padding(view::Live::Is((if wide { comma_tokens::space_xs } else { 0.0 }, 0.0, if wide { comma_tokens::space_xs } else { 0.0 }, 0.0))).radius(view::Live::Is(comma_tokens::radius_xs)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
+              .ground(view::Live::By(fn() { colors().tooltip_shortcut_bg }))
+              let _ = cap.box(fn(w : view::View) -> Unit {
+                let _ = w.words(view::Live::Is(key), look=words_in(role, weight=comma_tokens::weight_medium)).ink(view::Live::By(fn() { colors().tooltip_shortcut_text }))
+              })
+            })
+          }
+        })
+      }
+    })
+    t.show(has_supporting, fn(s : view::View) -> Unit {
+      let _ = s
+      .margin(view::Live::Is((0.0, comma_tokens::space_xxs, 0.0, 0.0)))
+      .min_width(view::Live::Is(Some(0.0)))
+      .shrink(view::Live::Is(1.0))
+      .words(view::Live::By(supporting), look=words_in(comma_tokens::type_mini, wrap=true))
+      .ink(view::Live::By(fn() { colors().tooltip_supporting_text }))
+    })
   })
 }
 

@@ -709,3 +709,53 @@ pub fn button_group_node(parent : view::View, labels : Array[String], chosen : s
     })
   })
 }
+
+/// Fixed icon target with caller-owned content. Omit height for a square.
+pub fn icon_button_control_node(
+  parent : view::View,
+  label : () -> String,
+  press : (view::View) -> Unit,
+  width~ : Double = comma_tokens::space_4xl,
+  height? : Double,
+  padding~ : (Double, Double, Double, Double) = (0.0, 0.0, 0.0, 0.0),
+  radius~ : Double = comma_tokens::radius_sm,
+  ground? : () -> Int64,
+  disabled~ : () -> Bool = fn() { false },
+  cursor~ : Bool = true,
+  focus_ring~ : Bool = true,
+  hold? : headless::Hold,
+  loc~ : String = "",
+  body : (view::View, headless::Button) -> Unit,
+) -> view::View {
+  button_shell(parent, label, press, disabled, hold?=hold, loc~, fn(v, b) {
+    let _ = v.width(.Is(Some(width))).height(.Is(Some(height.unwrap_or(width))))
+    .shrink(.Is(0.0)).lies_along(.Is(.Middle)).padding(.Is(padding)).radius(.Is(radius))
+    if ground is Some(fill) { let _ = v.ground(.By(fill)) }
+    if cursor { let _ = v.cursor(.By(fn() { interactive_cursor(disabled~) })) }
+    body(v, b)
+    if focus_ring { ring_node(v, ink=focus_ink_gray()) }
+  })
+}
+
+/// The icon and ground follow the same availability transition.
+pub fn send_button_node(
+  parent : view::View,
+  label : () -> String,
+  press : (view::View) -> Unit,
+  disabled~ : () -> Bool = fn() { false },
+  width~ : Double = comma_tokens::space_4xl,
+  height? : Double,
+  radius~ : Double = comma_tokens::radius_full,
+  hold? : headless::Hold,
+  loc~ : String = "",
+  body : (view::View, headless::Button, () -> Int64) -> Unit,
+) -> view::View {
+  icon_button_control_node(parent, label, press, disabled~, width~, height?=height, radius~, hold?=hold, loc~, focus_ring=false, fn(v, b) {
+    let live = fn() { !disabled() }
+    let able = eased_by(v, live, comma_tokens::css_button_state_duration, comma_tokens::css_button_state_easing)
+    let hand = eased_by(v, fn() { lit(v, live) }, comma_tokens::css_button_state_duration, comma_tokens::css_button_state_easing)
+    let _ = v.ground(.By(fn() { send_button_ground(able.shown(v), hand.shown(v)) }))
+    body(v, b, fn() { send_button_ink(able.shown(v)) })
+    ring_node(v)
+  })
+}

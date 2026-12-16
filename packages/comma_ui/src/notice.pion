@@ -95,11 +95,9 @@ pub fn selection_bar_node(
         let _ = w.shrink(view::Live::Is(0.0)).words(view::Live::By(count), look=words_in(comma_tokens::type_small)).ink(view::Live::By(fn() { colors().text_primary }))
       })
       actions(bar)
-      let _ = headless::button(bar, fn() { clear_label }, fn(_v : view::View) { clear() }, fn(x : view::View, _b : headless::Button) -> Unit {
-        let _ = x.width(view::Live::Is(Some(tw(6.0)))).height(view::Live::Is(Some(tw(6.0)))).shrink(view::Live::Is(0.0)).radius(view::Live::Is(comma_tokens::radius_sm)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
+      let _ = icon_button_control_node(bar, fn() { clear_label }, fn(_v) { clear() }, width=tw(6.0), cursor=false, fn(x, _b) {
         let hand = eased_by(x, fn() { lit(x, fn() { true }) }, comma_tokens::ms_state_change, comma_tokens::ease_smooth_out)
         let _ = icon_node(x, comma_icons::outlined_cross_small, tw(6.0), fn() { let c = colors(); mix(c.text_secondary, hand.shown(x), c.text_quaternary) })
-        ring_node(x, ink=focus_ink_gray())
       })
     })
   })
@@ -128,5 +126,25 @@ pub fn selection_bar_button_node(parent : view::View, label : () -> String, pres
       let _ = w.words(view::Live::By(label), look=words_in(comma_tokens::type_small, weight=comma_tokens::weight_medium)).ink(view::Live::By(fn() { colors().button_secondary_fg }))
     })
     ring_node(b, ink=focus_ink_gray())
+  })
+}
+
+/// The outline follows the expanded state. Content and disclosure remain with the caller.
+pub fn notice_pill_node(
+  parent : view::View,
+  open : () -> Bool,
+  failed~ : () -> Bool = fn() { false },
+  ground~ : () -> Int64 = fn() { colors().bg_secondary },
+  radius~ : Double = comma_tokens::radius_full,
+  gap~ : Double = comma_tokens::space_sm,
+  padding~ : (Double, Double, Double, Double) = (comma_tokens::space_md, comma_tokens::space_xs, comma_tokens::space_md, comma_tokens::space_xs),
+  edge_w~ : Double = comma_tokens::border_width_default,
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  parent.box(made_for=loc, fn(v) {
+    let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle))).gap(.Is(gap)).padding(.Is(padding))
+    .radius(.Is(radius)).ground(.By(ground)).edge(.By(fn() { outlined_notice_edge(open, failed, edge_w~) }))
+    body(v)
   })
 }
