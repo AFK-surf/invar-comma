@@ -1,0 +1,5 @@
+/// Inline code on a plain surface, independent of the document palette.
+pub fn inline_code_ground(dark? : Bool) -> Int64 {
+  let night = match dark { Some(v) => v, None => is_dark() }
+  if night { 0x26282BFFL } else { 0xF1F1F2FFL }
+}

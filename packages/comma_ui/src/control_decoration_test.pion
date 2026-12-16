@@ -287,3 +287,68 @@ test "notice outline follows visibility and failure" {
   }
   set_dark(None)
 }
+
+test "raised cards follow the theme without losing their clip or radius" {
+  let previous = dark_override()
+  let t = case(fn(page) {
+    let _ = page.box(fn(v) {
+      let _ = raised_card_surface_decorate(v.width(.Is(Some(120.0))).height(.Is(Some(40.0))), radius=9.0, clips=true)
+    })
+  })
+  for dark in [false, true] {
+    set_dark(Some(dark))
+    t.draw()
+    let c = colors_at(dark)
+    debug_assert(surface_hairline() == (0.5, c.border_primary), "theme hairline")
+    let mut found = false
+    for d in t.drawn() {
+      if d.w == 120.0 && d.h == 40.0 {
+        found = d.radius == 9.0 && d.clips && d.ground == c.bg_primary && d.edge == surface_hairline()
+      }
+    }
+    debug_assert(found, "live card")
+  }
+  debug_assert(surface_hairline(edge_w=1.5, color=fn() { 0x12345678L }) == (1.5, 0x12345678L), "custom hairline")
+  set_dark(previous)
+}
+
+test "chooser trigger interpolates its ground and draws the selected shadow placement" {
+  let previous = dark_override()
+  for dark in [false, true] {
+    set_dark(Some(dark))
+    let c = colors_at(dark)
+    for lit in [0.0, 0.5, 1.0] {
+      let bg = mix(c.bg_primary, lit, c.bg_secondary)
+      debug_assert(chooser_trigger_ground(lit) == bg, "trigger fill")
+      for outside in [false, true] {
+        let actual = decoration_frame(dark, fn(v) {
+          if outside { chooser_trigger_decorate(v, fn() { lit }, level=Md, shadow_outside=true) } else { chooser_trigger_decorate(v, fn() { lit }) }
+        })
+        let expected = decoration_frame(dark, fn(v) {
+          v.radius(.Is(comma_tokens::radius_md)).ground(.Is(bg)).edge(.Is((0.5, c.border_primary)))
+          .shadow(.Is(elevation_shadow(if outside { Md } else { Xs }, dark=dark))).shadow_outside(.Is(outside))
+        })
+        debug_assert(actual == expected, "trigger layers")
+      }
+    }
+  }
+  debug_assert(chooser_trigger_ground(-0.1, rest=0x11223300L) == 0x11223300L && chooser_trigger_ground(1.1, lit_bg=0x44556600L) == 0x44556600L, "exact transparent endpoints")
+  set_dark(previous)
+}
+
+test "toggle chip applies a translucent wash after selection" {
+  let previous = dark_override()
+  for dark in [false, true] {
+    set_dark(Some(dark))
+    let c = colors_at(dark)
+    for selected in [0.0, 0.5, 1.0] {
+      let base = mix(c.bg_active, selected, c.bg_secondary)
+      debug_assert(toggle_chip_ground(selected, 0.0) == base, "selection")
+      debug_assert(toggle_chip_ground(selected, 0.5) == mix(c.bg_secondary_hover, 128.0 / 255.0, base), "half hover")
+      debug_assert(toggle_chip_ground(selected, 1.0) == c.bg_secondary_hover, "full hover")
+    }
+  }
+  debug_assert(toggle_chip_ground(0.5, 1.5, rest=0x000000FFL, selected_bg=0xFE0000FFL, hover=0x0000FF80L) == 0x3F0080FFL, "source over an opaque midpoint")
+  debug_assert(toggle_chip_ground(-0.5, -0.1, rest=0x12345600L) == 0x12345600L, "preserve transparent rest")
+  set_dark(previous)
+}
