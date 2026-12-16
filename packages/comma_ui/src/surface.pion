@@ -72,3 +72,9 @@ pub fn card_tile_decorate(v : view::View, ground~ : () -> Int64 = fn() { ui::tre
 pub fn tab_lens_decorate(v : view::View, press : () -> Double, ground~ : () -> Int64 = fn() { colors().bg_secondary }) -> view::View {
   v.ground(.By(fn() { alpha(ground(), press()) }))
 }
+
+/// A closed notice has no outline and does not read the failure state.
+pub fn outlined_notice_edge(open : () -> Bool, failed : () -> Bool, edge_color~ : () -> Int64 = fn() { colors().border_primary }, failed_edge~ : () -> Int64 = fn() { alpha(colors().border_error, 0.28) }, edge_w~ : Double = comma_tokens::border_width_default) -> (Double, Int64) {
+  if !open() { return (0.0, 0L) }
+  (edge_w, if failed() { failed_edge() } else { edge_color() })
+}

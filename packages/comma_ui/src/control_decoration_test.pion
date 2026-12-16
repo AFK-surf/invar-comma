@@ -76,23 +76,25 @@ test "search, toolbar and media controls share the host outline and elevation" {
 test "custom button chrome preserves the caller ground and settles on press" {
   for dark in [false, true] {
     let c = colors_at(dark)
-    for sample in [(Surface::Flat, true, 0.0), (Surface::Lit, true, 0.0), (Surface::Lit, true, 0.5), (Surface::Lit, false, 0.0), (Surface::Bare, true, 0.0)] {
-      let (surface, live, press) = sample
-      for ink in [0L, c.border_primary] {
-        let actual = decoration_frame(dark, fn(v) {
-          button_chrome_decorate(v.ground(.Is(c.bg_secondary)), surface, live=fn() { live }, pressed=fn() { press }, edge_color=fn() { ink }, radius=13.0)
-        })
-        let expected = decoration_frame(dark, fn(v) {
-          let _ = v.ground(.Is(c.bg_secondary)).radius(.Is(13.0))
-          if ink != 0L {
-            let _ = v.edge(.Is((1.0, ink)))
-            if live { let _ = v.shadow(.Is(elevation_shadow(.Xs, dark=dark))).shadow_outside(.Is(true)) }
-          }
-          if live && surface != Surface::Flat && press == 0.0 { let _ = v.gradient(.Is(Some(surface_sheen()))) }
-          if live && surface == Surface::Lit { let _ = v.inset_shadows(.Is(surface_insets(.Lit, press > 0.0, dark))) }
-          v
-        })
-        debug_assert(actual == expected, "custom button layers")
+    for surface in [Surface::Lit, Surface::Flat, Surface::Bare] {
+      for state in [(true, 0.0), (true, 0.5), (false, 0.0)] {
+        let (live, press) = state
+        for ink in [0L, c.border_primary] {
+          let actual = decoration_frame(dark, fn(v) {
+            button_chrome_decorate(v.ground(.Is(c.bg_secondary)), surface, live=fn() { live }, pressed=fn() { press }, edge_color=fn() { ink }, radius=13.0)
+          })
+          let expected = decoration_frame(dark, fn(v) {
+            let _ = v.ground(.Is(c.bg_secondary)).radius(.Is(13.0))
+            if ink != 0L {
+              let _ = v.edge(.Is((1.0, ink)))
+              if live { let _ = v.shadow(.Is(elevation_shadow(.Xs, dark=dark))).shadow_outside(.Is(true)) }
+            }
+            if live && surface == Surface::Lit && press == 0.0 { let _ = v.gradient(.Is(Some(surface_sheen()))) }
+            if live && surface != Surface::Bare { let _ = v.inset_shadows(.Is(surface_insets(surface, press > 0.0, dark))) }
+            v
+          })
+          debug_assert(actual == expected, "custom button layers")
+        }
       }
     }
   }
@@ -113,4 +115,66 @@ test "button palettes expose resting and hover colors for all hierarchies" {
     check(.LinkGray, (0L, 0L, c.button_tertiary_fg), (0L, 0L, c.button_tertiary_fg_hover))
     check(.LinkColor, (0L, 0L, c.button_tertiary_color_fg), (0L, 0L, c.button_tertiary_color_fg_hover))
   }
+}
+
+test "fields can suppress shadows without losing their fill, outline or focus ring" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let field = decoration_frame(dark, fn(v) {
+      input_frame_decorate(v, fn() { true }, active=fn() { false })
+    })
+    debug_assert(field == decoration_frame(dark, fn(v) {
+      v.radius(.Is(comma_tokens::radius_md)).ground(.Is(c.bg_primary))
+      .edge(.Is((2.0, c.border_brand))).ring(.Is((focus_ring_width(), 0.0, focus_ink_brand())))
+    }), "inactive field")
+    let search = decoration_frame(dark, fn(v) { search_field_decorate(v, shadow=false) })
+    debug_assert(search == decoration_frame(dark, fn(v) {
+      v.radius(.Is(comma_tokens::radius_md)).ground(.Is(c.bg_primary)).edge(.Is((1.0, c.border_primary)))
+    }), "unshadowed search")
+    for button in [false, true] {
+      let actual = decoration_frame(dark, fn(v) {
+        if button {
+          button_chrome_decorate(v.ground(.Is(c.bg_primary)), .Bare, edge_color=fn() { c.border_primary }, shadow_outside=false)
+        } else { search_field_decorate(v, shadow_outside=false) }
+      })
+      debug_assert(actual == decoration_frame(dark, fn(v) {
+        v.radius(.Is(comma_tokens::radius_md)).ground(.Is(c.bg_primary)).edge(.Is((1.0, c.border_primary)))
+        .shadow(.Is(elevation_shadow(.Xs, dark=dark))).shadow_outside(.Is(false))
+      }), "shadow placement")
+    }
+  }
+}
+
+test "filter chip interpolates both colors and clamps selection" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    for t in [-0.1, 0.0, 0.25, 0.5, 1.0, 1.1] {
+      let actual = decoration_frame(dark, fn(v) { filter_chip_decorate(v, fn() { t }) })
+      let expected = decoration_frame(dark, fn(v) {
+        v.radius(.Is(comma_tokens::radius_sm)).ground(.Is(mix(c.bg_active, t, c.bg_primary)))
+        .edge(.Is((1.0, mix(c.border_secondary, t, c.border_primary))))
+      })
+      debug_assert(actual == expected, "chip colors")
+    }
+    let custom = decoration_frame(dark, fn(v) {
+      filter_chip_decorate(v, fn() { 0.5 }, ground=fn() { 0x204060FFL }, selected_ground=fn() { 0x406080FFL }, edge_color=fn() { 0x002040FFL }, selected_edge=fn() { 0x204060FFL }, edge_w=2.0, radius=9.0)
+    })
+    debug_assert(custom == decoration_frame(dark, fn(v) {
+      v.radius(.Is(9.0)).ground(.Is(0x305070FFL)).edge(.Is((2.0, 0x103050FFL)))
+    }), "custom chip")
+  }
+}
+
+test "notice outline follows visibility and failure" {
+  for dark in [false, true] {
+    set_dark(Some(dark))
+    let yes = fn() { true }
+    let no = fn() { false }
+    debug_assert(outlined_notice_edge(no, fn() { debug_assert(false, "closed"); true }) == (0.0, 0L), "hidden")
+    debug_assert(outlined_notice_edge(yes, no) == (1.0, colors().border_primary), "normal")
+    debug_assert(outlined_notice_edge(yes, yes) == (1.0, alpha(colors().border_error, 0.28)), "failed")
+    debug_assert(outlined_notice_edge(yes, yes, failed_edge=fn() { 12L }, edge_w=2.0) == (2.0, 12L), "custom failure")
+    debug_assert(outlined_notice_edge(yes, no, edge_color=fn() { 34L }) == (1.0, 34L), "custom outline")
+  }
+  set_dark(None)
 }

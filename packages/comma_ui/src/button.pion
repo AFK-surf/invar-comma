@@ -204,7 +204,7 @@ pub fn surface_insets(s : Surface, held : Bool, dark : Bool) -> Array[paint::Ins
   }
 }
 
-/// Chrome for custom buttons with caller-owned ground and content. Flat skips sheen and insets.
+/// Chrome for custom buttons with caller-owned ground and content. Only Lit has sheen. Both Lit and Flat have insets.
 /// A live outlined button keeps its outer shadow throughout the press.
 pub fn button_chrome_decorate(
   v : view::View,
@@ -213,16 +213,17 @@ pub fn button_chrome_decorate(
   pressed~ : () -> Double = fn() { 0.0 },
   edge_color~ : () -> Int64 = fn() { 0L },
   radius~ : Double = comma_tokens::radius_md,
+  shadow_outside~ : Bool = true,
 ) -> view::View {
   v.radius(.Is(radius))
-  .gradient(.By(fn() { if surface != Surface::Flat && live() && pressed() == 0.0 { Some(surface_sheen()) } else { None } }))
-  .inset_shadows(.By(fn() { if surface != Surface::Flat && live() { surface_insets(surface, pressed() > 0.0, is_dark()) } else { [] } }))
+  .gradient(.By(fn() { if surface == Surface::Lit && live() && pressed() == 0.0 { Some(surface_sheen()) } else { None } }))
+  .inset_shadows(.By(fn() { if surface != Surface::Bare && live() { surface_insets(surface, pressed() > 0.0, is_dark()) } else { [] } }))
   .edge(.By(fn() {
     let ink = edge_color()
     if ink == 0L { (0.0, 0L) } else { (comma_tokens::border_width_default, ink) }
   }))
   .shadow(.By(fn() { if live() && edge_color() != 0L { elevation_shadow(.Xs) } else { (0.0, 0.0, 0L) } }))
-  .shadow_outside(.Is(true))
+  .shadow_outside(.Is(shadow_outside))
 }
 
 fn is_link(h : Hierarchy) -> Bool {

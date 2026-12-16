@@ -232,3 +232,23 @@ pub fn tag_node(
     }
   })
 }
+
+/// Blend the fill and outline with selection progress, reading only the visible color at rest.
+pub fn filter_chip_decorate(
+  v : view::View,
+  selected : () -> Double,
+  ground~ : () -> Int64 = fn() { colors().bg_primary },
+  selected_ground~ : () -> Int64 = fn() { colors().bg_active },
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  selected_edge~ : () -> Int64 = fn() { colors().border_secondary },
+  edge_w~ : Double = comma_tokens::border_width_default,
+  radius~ : Double = comma_tokens::radius_sm,
+) -> view::View {
+  let blend = fn(rest : () -> Int64, chosen : () -> Int64) -> Int64 {
+    let t = selected()
+    if t <= 0.0 { rest() } else if t >= 1.0 { chosen() } else { mix(chosen(), t, rest()) }
+  }
+  v.radius(.Is(radius))
+  .ground(.By(fn() { blend(ground, selected_ground) }))
+  .edge(.By(fn() { (edge_w, blend(edge_color, selected_edge)) }))
+}
