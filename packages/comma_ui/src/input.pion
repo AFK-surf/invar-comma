@@ -68,6 +68,53 @@ pub fn search_field_decorate(v : view::View, radius~ : () -> Double = fn() { com
   .shadow(.By(fn() { if shadow { elevation_shadow(.Xs) } else { (0.0, 0.0, 0L) } })).shadow_outside(.Is(shadow_outside))
 }
 
+/// A field frame for a custom editor. Flat fields keep only their bottom rule.
+/// Explicit paint callbacks replace the corresponding defaults.
+pub fn input_frame_node(
+  parent : view::View,
+  writing : () -> Bool,
+  disabled~ : () -> Bool = fn() { false },
+  invalid~ : () -> Bool = fn() { false },
+  flat~ : Bool = false,
+  search~ : Bool = false,
+  multiline~ : Bool = false,
+  min_height? : () -> Option[Double],
+  height? : () -> Option[Double],
+  radius~ : Double = comma_tokens::radius_md,
+  ground? : () -> Int64,
+  edge? : () -> (Double, Int64),
+  ring? : () -> (Double, Double, Int64),
+  shadow? : () -> (Double, Double, Int64),
+  shadow_outside~ : Bool = false,
+  alpha_disabled~ : Double = 0.6,
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  parent.box(made_for=loc, fn(f) {
+    let _ = f.row(.Is(true)).lines_up(.Is(Some(if multiline { view::Along::Start } else { view::Along::Middle })))
+    .min_width(.Is(Some(0.0))).alpha(.By(fn() { if disabled() { alpha_disabled } else { 1.0 } }))
+    .points(.By(disabled)).cursor(.By(fn() { Some(if disabled() { view::Cursor::NotAllowed } else { view::Cursor::IBeam }) }))
+    if min_height is Some(h) { let _ = f.min_height(.By(h)) }
+    if height is Some(h) { let _ = f.height(.By(h)) }
+    if search && !flat {
+      let _ = search_field_decorate(f, radius=fn() { radius }, shadow_outside~)
+    } else {
+      let _ = input_frame_decorate(f, writing, disabled~, invalid~, flat~, radius=fn() { radius })
+      .shadow_outside(.Is(shadow_outside))
+    }
+    if ground is Some(fill) { let _ = f.ground(.By(fill)) }
+    if edge is Some(outline) { let _ = f.edge(.By(outline)) }
+    if ring is Some(focus) { let _ = f.ring(.By(focus)) }
+    if shadow is Some(cast) { let _ = f.shadow(.By(cast)) }
+    if flat {
+      let _ = f.box(fn(rule : view::View) -> Unit {
+        let _ = rule.over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(0.0))).height(view::Live::Is(Some(comma_tokens::border_width_0_5))).points(view::Live::Is(false)).ground(view::Live::By(fn() { colors().border_primary }))
+      })
+    }
+    body(f)
+  })
+}
+
 ///|
 /// Comma's input in `parent` editing `field`, of `size` (sm `min-h-9 px-3 py-2`, md `min-h-10 px-3.5 py-2`, its words
 /// text-sm `text-primary`, `placeholder:text-placeholder`); `leading` / `trailing` icons (`text-quaternary`, sm 16 at
@@ -105,27 +152,12 @@ pub fn input_node(
   let icon_side = if sm { tw(4.0) } else { tw(5.0) }
   let icon_room = if sm { tw(9.0) } else { tw(10.0) }
   let typed : signals::Ref[Option[view::View]] = signals::ref_new(None)
-  let _ = parent.box(fn(f : view::View) -> Unit {
-    let writing = fn() {
-      match typed.v {
-        Some(t) => (if quiet { t.focus_shown() } else { t.focused() }) && !disabled()
-        None => false
-      }
+  let _ = input_frame_node(parent, fn() {
+    match typed.v {
+      Some(t) => (if quiet { t.focus_shown() } else { t.focused() }) && !disabled()
+      None => false
     }
-    let _ = f
-    .row(view::Live::Is(true))
-    .lines_up(view::Live::Is(Some(if lines > 1 { view::Along::Start } else { view::Along::Middle })))
-    .min_height(view::Live::Is(Some(height)))
-    .min_width(view::Live::Is(Some(0.0)))
-    .alpha(view::Live::By(fn() { if disabled() { 0.6 } else { 1.0 } }))
-    .points(view::Live::By(disabled))
-    .cursor(view::Live::By(fn() { Some(if disabled() { view::Cursor::NotAllowed } else { view::Cursor::IBeam }) }))
-    let _ = input_frame_decorate(f, writing, disabled=disabled, invalid=invalid, flat=flat)
-    if flat {
-      let _ = f.box(fn(rule : view::View) -> Unit {
-        let _ = rule.over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(0.0))).height(view::Live::Is(Some(comma_tokens::border_width_0_5))).points(view::Live::Is(false)).ground(view::Live::By(fn() { colors().border_primary }))
-      })
-    }
+  }, disabled~, invalid~, flat~, multiline=lines > 1, min_height=fn() { Some(height) }, shadow_outside=true, fn(f) {
     let side_icon = fn(i : comma_icons::Icon, at_start : Bool) -> Unit {
       let _ = f.box(fn(s : view::View) -> Unit {
         let edges = if at_start { (Some(px), Some(0.0), None, Some(0.0)) } else { (None, Some(0.0), Some(px), Some(0.0)) }

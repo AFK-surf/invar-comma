@@ -49,6 +49,34 @@ let open_card : signals::Ref[Option[(Int, () -> Unit)]] = signals::ref_new(None)
 
 let card_ids : signals::Ref[Int] = signals::ref_new(0)
 
+/// A standalone clipped preview, or a layered face on an existing floating group.
+/// Keep the layered shadow outside the card when clipping would cut off its spread.
+pub fn hover_card_surface_node(
+  parent : view::View,
+  radius~ : Double = comma_tokens::radius_xl,
+  ground~ : () -> Int64 = fn() { colors().bg_popup_primary },
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  padding~ : (Double, Double, Double, Double) = (comma_tokens::space_sm, comma_tokens::space_sm, comma_tokens::space_sm, comma_tokens::space_sm),
+  clips~ : Bool = true,
+  in_node~ : Bool = false,
+  layers? : () -> Array[comma_tokens::ShadowLayer],
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  let build = fn(c : view::View) -> Unit {
+    let _ = c.padding(.Is(padding))
+    match layers {
+      Some(sh) => {
+        if clips { let _ = c.radius(.Is(radius)).clips(.Is(true)) }
+        face(c, fn() { radius }, ground, edge=fn() { surface_hairline(color=edge_color) }, shadow=sh)
+      }
+      None => { let _ = host_surface_decorate(c, level=.Lg, radius~, ground~, edge_color~, clips~) }
+    }
+    body(c)
+  }
+  if in_node { build(parent); parent } else { parent.box(made_for=loc, build) }
+}
+
 ///|
 /// Comma's hover card of `anchor` in `layer` (HoverCard.tsx: `w-[320px] rounded-xl border-[0.5px] border-primary
 /// bg-popup-primary p-sm shadow-lg`, `offset spacing.md`, `bottom start` unless `side`/`end` say otherwise), holding
@@ -154,17 +182,18 @@ pub fn hover_card_node(
           let _ = c.beside(anchor.id(), side=side, along=along, offset=comma_tokens::space_md, padding=hover_card_boundary_padding, piece?=piece)
           let _ = c
           .width(view::Live::By(fn() { Some(room()) }))
-          .padding(view::Live::Is((comma_tokens::space_sm, comma_tokens::space_sm, comma_tokens::space_sm, comma_tokens::space_sm)))
           // (taking the pointer only while open: from the cause that closes it, what is under it is pressed again)
           .points(view::Live::By(fn() { is_open.get() }))
           .on_press(fn() { () })
-          face(c, fn() { comma_tokens::radius_xl }, fn() { colors().bg_popup_primary }, edge=fn() { (comma_tokens::border_width_0_5, colors().border_primary) }, shadow=fn() { elevation(comma_tokens::shadow_lg, comma_tokens::shadow_dark_lg) })
-          let from = comma_tokens::motion_scale_menu_enter
-          let shown = fn() { if instant.get() { if is_open.get() { 1.0 } else { 0.0 } } else { e.shown(c) } }
-          let _ = c
-          .scale(view::Live::By(fn() { if is_open.get() { from + (1.0 - from) * shown() } else { 1.0 } }))
-          .alpha(view::Live::By(fn() { let s = shown(); if s < 0.0 { 0.0 } else if s > 1.0 { 1.0 } else { s } }))
-          body(c)
+          let _ = hover_card_surface_node(c, in_node=true, clips=false,
+            layers=fn() { elevation(comma_tokens::shadow_lg, comma_tokens::shadow_dark_lg) }, fn(c) {
+              let from = comma_tokens::motion_scale_menu_enter
+              let shown = fn() { if instant.get() { if is_open.get() { 1.0 } else { 0.0 } } else { e.shown(c) } }
+              let _ = c
+              .scale(view::Live::By(fn() { if is_open.get() { from + (1.0 - from) * shown() } else { 1.0 } }))
+              .alpha(view::Live::By(fn() { let s = shown(); if s < 0.0 { 0.0 } else if s > 1.0 { 1.0 } else { s } }))
+              body(c)
+          })
         })
       })
     })

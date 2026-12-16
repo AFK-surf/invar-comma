@@ -245,6 +245,48 @@ pub fn segmented_track_decorate(v : view::View, radius~ : Double = comma_tokens:
   }))
 }
 
+/// Build the indicator before the items. Register each item with the same key used by key_of.
+pub fn segmented_control_node[T : Eq](
+  parent : view::View,
+  label : () -> String,
+  chosen : () -> T,
+  pick : (T) -> Unit,
+  key_of : (T) -> String,
+  gap~ : Double = comma_tokens::space_xxs,
+  padding~ : (Double, Double, Double, Double) = (comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs),
+  indicator_radius~ : () -> Double = fn() { comma_tokens::radius_md },
+  indicator_ground? : () -> Int64,
+  indicator_shadow? : () -> Array[comma_tokens::ShadowLayer],
+  track_ground? : () -> Int64,
+  track_radius~ : Double = comma_tokens::radius_lg,
+  dark? : Bool,
+  ancestor_scale~ : () -> (Double, Double) = fn() { (1.0, 1.0) },
+  loc~ : String = "",
+  body : (view::View, headless::RadioGroup[T], SegmentedTrack) -> Unit,
+) -> SegmentedTrack {
+  let tracks : Array[SegmentedTrack] = []
+  let _ = parent.box(made_for=loc, fn(outer) {
+    let _ = outer.row(.Is(true))
+    let _ = headless::radio_group(outer, label, chosen, pick, made_for=loc, fn(g, rg) {
+      let _ = g.row(.Is(true)).lines_up(.Is(Some(.Middle))).gap(.Is(gap)).padding(.Is(padding)).shrink(.Is(0.0))
+      let _ = segmented_track_decorate(g, radius=track_radius, ground?=track_ground, dark?=dark)
+      let fill = indicator_ground.unwrap_or(fn() {
+        let night = match dark { Some(value) => value, None => is_dark() }
+        let c = colors_at(night)
+        if night { c.bg_quaternary } else { c.bg_primary }
+      })
+      let cast = indicator_shadow.unwrap_or(fn() {
+        let night = match dark { Some(value) => value, None => is_dark() }
+        if night { comma_tokens::shadow_dark_xs() } else { comma_tokens::shadow_xs() }
+      })
+      let seg = segmented_indicator_node(g, fn() { key_of(chosen()) }, indicator_radius, fill, shadow=cast, ancestor_scale~)
+      tracks.push(seg)
+      body(g, rg, seg)
+    })
+  })
+  tracks[0]
+}
+
 ///|
 /// Comma's segmented `ButtonGroup` (`ButtonGroup.tsx` `variant="segmented"`, #7086): a track (`gap-xxs rounded-lg
 /// bg-quaternary p-xxs dark:bg-secondary`) with a single sliding active pill (`rounded-md bg-primary shadow-xs
@@ -260,26 +302,11 @@ pub fn segmented_button_group_node(
   // (`dark`: drawn in the dark theme's colours whatever the window is, as on a media preview's dark ground)
   let cs = fn() { match dark { Some(true) => dark_colors(); _ => colors() } }
   let dk = fn() { match dark { Some(true) => true; _ => is_dark() } }
-  let track_ref : signals::Ref[Option[SegmentedTrack]] = signals::ref_new(None)
-  let _ = parent.box(fn(outer : view::View) -> Unit {
-    let _ = outer.row(view::Live::Is(true))
-    let _ = headless::radio_group(outer, fn() { label }, fn() { chosen.get() }, fn(i : Int) { cause(fn() { chosen.set(i) }) }, fn(g : view::View, rg : headless::RadioGroup[Int]) -> Unit {
-      let _ = g
-      .row(view::Live::Is(true))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .gap(view::Live::Is(comma_tokens::space_xxs))
-      .padding(view::Live::Is((comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs)))
-      .shrink(view::Live::Is(0.0))
-      let _ = segmented_track_decorate(g, dark?=match dark { Some(true) => Some(true), _ => None })
-      let seg = segmented_indicator_node(
-        g,
-        fn() { chosen.get().to_string() },
-        fn() { comma_tokens::radius_md },
-        fn() { let c = cs(); if dk() { c.bg_quaternary } else { c.bg_primary } },
-        shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
-        ancestor_scale~,
-      )
-      track_ref.v = Some(seg)
+  let fill = fn() { let c = cs(); if dk() { c.bg_quaternary } else { c.bg_primary } }
+  segmented_control_node(parent, fn() { label }, fn() { chosen.get() }, fn(i : Int) { cause(fn() { chosen.set(i) }) },
+    fn(i : Int) { i.to_string() }, ancestor_scale~, dark?=match dark { Some(true) => Some(true), _ => None },
+    indicator_ground=fill, indicator_shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
+    fn(g, rg, seg) {
       let mut i = 0
       while i < labels.length() {
         let at = i
@@ -297,8 +324,7 @@ pub fn segmented_button_group_node(
           .cursor(view::Live::By(fn() { interactive_cursor() }))
           .ground(view::Live::By(fn() {
             if on() && !seg.is_ready() {
-              let c = cs()
-              if dk() { c.bg_quaternary } else { c.bg_primary }
+              fill()
             } else {
               0L
             }
@@ -316,10 +342,5 @@ pub fn segmented_button_group_node(
         seg.register(at.to_string(), btn)
         i += 1
       }
-    })
   })
-  match track_ref.v {
-    Some(seg) => seg
-    None => SegmentedTrack::{ items: [], ready: signals::signal(false), indicator: parent }
-  }
 }
