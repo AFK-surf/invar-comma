@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # The Pion compiler the pinned invar revision is built with (see pion.toml).
-  PION_SHA: 57787cdf942f4b5ab0d79ca0a1523348301f7966
+  PION_SHA: 9948d1889252ca99fde79e61055c0e39ee8c4258
 
 jobs:
   linux:
