@@ -135,75 +135,56 @@ pub fn check_node(
   mixed~ : () -> Bool = fn() { false },
   disabled~ : () -> Bool = fn() { false },
   lazy_look~ : Option[() -> Bool] = None,
+  loc~ : String = "",
+  focus_ring~ : Bool = true,
 ) -> view::View {
   let side = if size == ControlSize::ControlSm { tw(4.0) } else { tw(5.0) }
-  headless::toggle(parent, headless::ToggleKind::Checkbox, label, on, turn, disabled=disabled, mixed=mixed, fn(v : view::View, _t : headless::Toggle) -> Unit {
+  headless::toggle(made_for=loc, parent, headless::ToggleKind::Checkbox, label, on, turn, disabled=disabled, mixed=mixed, fn(v : view::View, _t : headless::Toggle) -> Unit {
     let _ = v
     .row(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(if hint != "" { view::Along::Start } else { view::Along::Middle })))
     .gap(view::Live::Is(if size == ControlSize::ControlSm { tw(2.0) } else { tw(3.0) }))
     .cursor(view::Live::By(fn() { interactive_cursor(disabled~) }))
-    match lazy_look {
-      Some(want_look) if !show_label && hint == "" => {
-        let corner = if size == ControlSize::ControlSm { comma_tokens::radius_xs } else { comma_tokens::radius_md }
-        let _ = v.min_width(view::Live::Is(Some(side))).min_height(view::Live::Is(Some(side))).shrink(view::Live::Is(0.0))
-        let mounted = signals::ref_new(false)
-        let should_mount = fn() { want_look() || on() || mixed() || v.focus_shown() }
-        let mount_look = fn() -> Unit {
-          if !mounted.v {
-            mounted.v = true
-            check_look(v, on, mixed, disabled, size)
-            let _ = v.radius(view::Live::Is(corner)).ring(view::Live::By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink_brand()) } else { (0.0, 0.0, 0L) } }))
+    let corner = if size == ControlSize::ControlSm { comma_tokens::radius_xs } else { comma_tokens::radius_md }
+    let draw = fn(c : view::View) -> Unit {
+      check_look(c, on, mixed, disabled, size)
+      let _ = c.radius(.Is(corner))
+      if focus_ring {
+        let _ = c.ring(.By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink_brand()) } else { (0.0, 0.0, 0L) } }))
+      }
+    }
+    let mount = fn(c : view::View) -> Unit {
+      match lazy_look {
+        None => draw(c)
+        Some(want_look) => {
+          let _ = c.min_width(.Is(Some(side))).min_height(.Is(Some(side))).shrink(.Is(0.0))
+          let should_mount = fn() { want_look() || on() || mixed() || v.focus_shown() }
+          if signals::untracked(should_mount) {
+            draw(c)
+          } else {
+            let mounted = signals::ref_new(false)
+            c.reacts(should_mount, fn(ok : Bool) -> Unit {
+              if ok && !mounted.v {
+                mounted.v = true
+                draw(c)
+              }
+            }, at_start=false)
           }
-        }
-        if signals::untracked(should_mount) {
-          mount_look()
-        } else {
-          v.reacts(should_mount, fn(ok : Bool) -> Unit {
-            if ok {
-              mount_look()
-            }
-          }, at_start=false)
         }
       }
-      _ => {
-        let _ = v.box(fn(c : view::View) -> Unit {
-          if hint != "" {
-            let _ = c.padding(view::Live::Is((0.0, tw(0.5), 0.0, 0.0)))
-          }
-          let corner = if size == ControlSize::ControlSm { comma_tokens::radius_xs } else { comma_tokens::radius_md }
-          match lazy_look {
-            None => {
-              check_look(c, on, mixed, disabled, size)
-              // (CheckboxBase: `shadow-focus-brand-shadow-xs` on the box while the keyboard's focus is on the checkbox)
-              let _ = c.radius(view::Live::Is(corner)).ring(view::Live::By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink_brand()) } else { (0.0, 0.0, 0L) } }))
-            }
-            Some(want_look) => {
-              let _ = c.min_width(view::Live::Is(Some(side))).min_height(view::Live::Is(Some(side))).shrink(view::Live::Is(0.0))
-              let mounted = signals::ref_new(false)
-              let should_mount = fn() { want_look() || on() || mixed() || v.focus_shown() }
-              let mount_look = fn() -> Unit {
-                if !mounted.v {
-                  mounted.v = true
-                  check_look(c, on, mixed, disabled, size)
-                  let _ = c.radius(view::Live::Is(corner)).ring(view::Live::By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink_brand()) } else { (0.0, 0.0, 0L) } }))
-                }
-              }
-              if signals::untracked(should_mount) {
-                mount_look()
-              } else {
-                c.reacts(should_mount, fn(ok : Bool) -> Unit {
-                  if ok {
-                    mount_look()
-                  }
-                }, at_start=false)
-              }
-            }
-          }
-        })
-        if show_label {
-          label_column(v, label, hint, small=small_label)
+    }
+    if !show_label && hint == "" {
+      let _ = v.radius(.Is(corner))
+      mount(v)
+    } else {
+      let _ = v.box(fn(c : view::View) -> Unit {
+        if hint != "" {
+          let _ = c.padding(.Is((0.0, tw(0.5), 0.0, 0.0)))
         }
+        mount(c)
+      })
+      if show_label {
+        label_column(v, label, hint, small=small_label)
       }
     }
   })

@@ -770,6 +770,44 @@ pub fn menu_node(layer : Layer, anchor : view::View, open : signals::Signal[Bool
   })
 }
 
+/// A disclosure with input styling. The caller owns the open state, content and popup.
+pub fn dropdown_trigger_node(
+  parent : view::View,
+  label : () -> String,
+  open : () -> Bool,
+  toggle : (view::View) -> Unit,
+  disabled~ : () -> Bool = fn() { false },
+  height? : () -> Option[Double],
+  min_height? : () -> Option[Double],
+  width? : Double,
+  max_width? : Double,
+  padding~ : (Double, Double, Double, Double) = (comma_tokens::space_lg + comma_tokens::space_xxs, 0.0, comma_tokens::space_lg + comma_tokens::space_xxs, 0.0),
+  gap~ : Double = comma_tokens::space_md,
+  radius~ : Double = comma_tokens::radius_md,
+  ground? : () -> Int64,
+  edge? : () -> (Double, Int64),
+  shadow~ : () -> (Double, Double, Int64) = fn() { elevation_shadow(.Xs) },
+  shadow_outside~ : Bool = false,
+  focus_ring~ : Bool = true,
+  cursor~ : Bool = true,
+  loc~ : String = "",
+  body : (view::View, headless::Disclosure) -> Unit,
+) -> view::View {
+  headless::disclosure(made_for=loc, parent, label, open, toggle, disabled~, fn(t, disclosure) {
+    let fill = ground.unwrap_or(fn() { let c = colors(); if disabled() { c.bg_disabled } else { c.bg_primary } })
+    let outline = edge.unwrap_or(fn() { if open() { (2.0, colors().border_brand) } else { (comma_tokens::border_width_default, colors().border_primary) } })
+    let _ = t.row(.Is(true)).lines_up(.Is(Some(.Middle))).gap(.Is(gap)).padding(.Is(padding))
+    .radius(.Is(radius)).ground(.By(fill)).edge(.By(outline)).shadow(.By(shadow)).shadow_outside(.Is(shadow_outside))
+    if height is Some(h) { let _ = t.height(.By(h)) }
+    if min_height is Some(h) { let _ = t.min_height(.By(h)) }
+    if width is Some(w) { let _ = t.width(.Is(Some(w))) }
+    if max_width is Some(w) { let _ = t.max_width(.Is(Some(w))) }
+    if cursor { let _ = t.cursor(.By(fn() { interactive_cursor(disabled~) })) }
+    body(t, disclosure)
+    if focus_ring { ring_node(t) }
+  })
+}
+
 ///|
 /// Comma's dropdown in `parent`: a trigger in the input's look (`min-h-10 rounded-md bg-primary ring-1 ring-primary
 /// shadow-xs px-3.5`, its value text-sm `text-primary` or the placeholder `text-placeholder`, a `text-quaternary`
@@ -781,37 +819,22 @@ pub fn dropdown_node(parent : view::View, layer : Layer, options : Array[String]
     let i = chosen.get()
     if i >= 0 && i < options.length() { options[i] } else { "" }
   }
-  let trigger = headless::disclosure(parent, fn() { let v = value(); if v == "" { label } else if label == "" { v } else { label + ": " + v } }, fn() { open.get() }, fn(_v : view::View) { cause(fn() { open.set(!signals::untracked(fn() { open.get() })) }) }, disabled=disabled, fn(t : view::View, _d : headless::Disclosure) -> Unit {
-    let _ = t
-    .row(view::Live::Is(true))
-    .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .gap(view::Live::Is(comma_tokens::space_md))
-    // (select-primitives.tsx selectRowHeightClassName: sm `text-sm line + 2·md`, md `text-sm line + 2·(md + xxs)`;
-    // Dropdown.tsx's trigger `px-[calc(var(--spacing-lg)+var(--spacing-xxs))]` on both sides)
-    .height(view::Live::Is(Some(comma_tokens::type_small.line + 2.0 * (if size == ControlSize::ControlSm { comma_tokens::space_md } else { comma_tokens::space_md + comma_tokens::space_xxs }))))
-    .padding(view::Live::Is((comma_tokens::space_lg + comma_tokens::space_xxs, 0.0, comma_tokens::space_lg + comma_tokens::space_xxs, 0.0)))
-    .cursor(view::Live::By(fn() { interactive_cursor(disabled~) }))
-    match width {
-      Some(w) => { let _ = t.width(view::Live::Is(Some(w))) }
-      None => ()
-    }
-    face(
-      t,
-      fn() { comma_tokens::radius_md },
-      fn() { let c = colors(); if disabled() { c.bg_disabled } else { c.bg_primary } },
-      edge=fn() { let c = colors(); if open.get() { (2.0, c.border_brand) } else { (comma_tokens::border_width_default, c.border_primary) } },
-      shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
-    )
-    let _ = t.box(fn(w : view::View) -> Unit {
-      let _ = w
-      .grow(view::Live::Is(1.0))
-      .words(view::Live::By(fn() { let v = value(); if v == "" { placeholder } else { v } }), look=words_in(comma_tokens::type_small))
-      .ink(view::Live::By(fn() { let c = colors(); if disabled() { c.text_disabled } else if value() != "" { c.text_primary } else { c.text_placeholder } }))
-    })
-    let chevron = icon_node(t, comma_icons::outlined_chevron_down_small, comma_tokens::space_2xl, fn() { colors().fg_quaternary })
-    let turn = eased_by(t, fn() { open.get() }, comma_tokens::ms_state_change, comma_tokens::ease_surface_smooth_out)
-    let _ = chevron.turn(view::Live::By(fn() { 3.141592653589793 * turn.shown(t) }))
-    ring_node(t)
+  let pad = if size == ControlSize::ControlSm { comma_tokens::space_md } else { comma_tokens::space_md + comma_tokens::space_xxs }
+  let trigger = dropdown_trigger_node(parent,
+    fn() { let v = value(); if v == "" { label } else if label == "" { v } else { label + ": " + v } },
+    fn() { open.get() },
+    fn(_v : view::View) { cause(fn() { open.set(!signals::untracked(fn() { open.get() })) }) },
+    disabled~, width?=width, height=fn() { Some(comma_tokens::type_small.line + 2.0 * pad) }, shadow_outside=true,
+    fn(t : view::View, _d : headless::Disclosure) -> Unit {
+      let _ = t.box(fn(w : view::View) -> Unit {
+        let _ = w
+        .grow(view::Live::Is(1.0))
+        .words(view::Live::By(fn() { let v = value(); if v == "" { placeholder } else { v } }), look=words_in(comma_tokens::type_small))
+        .ink(view::Live::By(fn() { let c = colors(); if disabled() { c.text_disabled } else if value() != "" { c.text_primary } else { c.text_placeholder } }))
+      })
+      let chevron = icon_node(t, comma_icons::outlined_chevron_down_small, comma_tokens::space_2xl, fn() { colors().fg_quaternary })
+      let turn = eased_by(t, fn() { open.get() }, comma_tokens::ms_state_change, comma_tokens::ease_surface_smooth_out)
+      let _ = chevron.turn(view::Live::By(fn() { 3.141592653589793 * turn.shown(t) }))
   })
   // (closing via keyboard — Escape or keyboard row pick, even in a pointer-opened dropdown — restores the trigger's
   // visible focus ring; pointer picks or outside clicks never leave a lingering focus ring on the trigger: #6754)
