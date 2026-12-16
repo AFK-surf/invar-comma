@@ -34,7 +34,7 @@ pub fn lerp_shadow(a : (Double, Double, Int64), b : (Double, Double, Int64), t :
 }
 
 /// Paint on the host so animated geometry moves its fill, border, shadow and child clip together.
-pub fn host_surface_decorate(v : view::View, level~ : Elevation = Md, ground~ : () -> Int64 = fn() { colors().main_panel_bg }, edge_w~ : Double = comma_tokens::border_width_0_5, edge_color~ : () -> Int64 = fn() { colors().border_primary }, radius? : Double, active~ : () -> Bool = fn() { true }, strength~ : () -> Double = fn() { 1.0 }, clips? : Bool) -> view::View {
+pub fn host_surface_decorate(v : view::View, level~ : Elevation = Md, ground~ : () -> Int64 = fn() { colors().main_panel_bg }, edge_w~ : Double = comma_tokens::border_width_0_5, edge_color~ : () -> Int64 = fn() { colors().border_primary }, radius? : Double, active~ : () -> Bool = fn() { true }, strength~ : () -> Double = fn() { 1.0 }, clips? : Bool, shadow_outside~ : Bool = true) -> view::View {
   if radius is Some(r) { let _ = v.radius(.Is(r)) }
   if clips is Some(c) { let _ = v.clips(.Is(c)) }
   v.ground(.By(fn() { if active() { alpha(ground(), strength()) } else { 0L } }))
@@ -45,12 +45,32 @@ pub fn host_surface_decorate(v : view::View, level~ : Elevation = Md, ground~ : 
       let k = clamp01(strength())
       (sigma * k, dy * k, alpha(color, k))
     } else { (0.0, 0.0, 0L) }
-  })).shadow_outside(.Is(true))
+  })).shadow_outside(.Is(shadow_outside))
 }
 
 /// Translucent controls over media keep the same contrast in both themes.
 pub let dark_stage_surface_bg : Int64 = 0x141518D9L
 pub let dark_stage_surface_edge : Int64 = 0xFFFFFF24L
+pub let dark_stage_surface_shadow : (Double, Double, Int64) = (6.0, 2.0, 0x00000033L)
+
+pub fn stage_surface_decorate(
+  v : view::View,
+  over_media : () -> Bool,
+  level~ : Elevation = Md,
+  ground~ : () -> Int64 = fn() { colors().bg_popup_secondary },
+  edge_w~ : Double = comma_tokens::border_width_0_5,
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  radius? : Double,
+  clips? : Bool,
+  shadow_outside~ : Bool = true,
+) -> view::View {
+  if radius is Some(value) { let _ = v.radius(.Is(value)) }
+  if clips is Some(value) { let _ = v.clips(.Is(value)) }
+  v.ground(.By(fn() { if over_media() { dark_stage_surface_bg } else { ground() } }))
+  .edge(.By(fn() { (edge_w, if over_media() { dark_stage_surface_edge } else { edge_color() }) }))
+  .shadow(.By(fn() { if over_media() { dark_stage_surface_shadow } else { elevation_shadow(level) } }))
+  .shadow_outside(.Is(shadow_outside))
+}
 
 pub fn dark_stage_surface_decorate(v : view::View, radius~ : Double = comma_tokens::radius_md, edge_w~ : Double = comma_tokens::border_width_0_5, level~ : Elevation = Xs, clips? : Bool) -> view::View {
   host_surface_decorate(v, radius=radius, ground=fn() { dark_stage_surface_bg }, edge_w=edge_w, edge_color=fn() { dark_stage_surface_edge }, level=level, clips?=clips)
@@ -65,8 +85,54 @@ pub fn quiet_card_ground_style() -> ui::Style {
   ui::css("bg=Card border=B0_5 border_color=Line")
 }
 
-pub fn card_tile_decorate(v : view::View, ground~ : () -> Int64 = fn() { ui::tree_theme().color(.Card) }, edge_w~ : Double = comma_tokens::border_width_0_5, edge_color~ : () -> Int64 = fn() { ui::tree_theme().color(.Line) }) -> view::View {
+pub fn card_tile_decorate(v : view::View, ground~ : () -> Int64 = fn() { ui::tree_theme().color(.Card) }, edge_w~ : Double = comma_tokens::border_width_0_5, edge_color~ : () -> Int64 = fn() { ui::tree_theme().color(.Line) }, radius? : Double, max_width? : Double) -> view::View {
+  if radius is Some(value) { let _ = v.radius(.Is(value)) }
+  if max_width is Some(width) { let _ = v.max_width(.Is(Some(width))) }
   v.ground(.By(ground)).edge(.By(fn() { (edge_w, edge_color()) }))
+}
+
+pub fn attachment_pill_decorate(
+  v : view::View,
+  ground~ : () -> Int64 = fn() { colors().bg_secondary },
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  edge_w~ : Double = comma_tokens::border_width_default,
+  radius~ : Double = comma_tokens::radius_md,
+  max_width~ : Double = 280.0,
+  gap~ : Double = 6.0,
+  padding~ : (Double, Double, Double, Double) = (8.0, 5.0, 8.0, 5.0),
+) -> view::View {
+  v.row(.Is(true)).lines_up(.Is(Some(.Middle))).gap(.Is(gap)).padding(.Is(padding))
+  .max_width(.Is(Some(max_width))).radius(.Is(radius)).ground(.By(ground))
+  .edge(.By(fn() { (edge_w, edge_color()) }))
+}
+
+pub fn attachment_pill_icon_box_decorate(
+  v : view::View,
+  ground~ : () -> Int64 = fn() { colors().bg_secondary_hover },
+  side~ : Double = 20.0,
+  radius~ : Double = comma_tokens::radius_xs,
+) -> view::View {
+  v.width(.Is(Some(side))).height(.Is(Some(side))).shrink(.Is(0.0))
+  .radius(.Is(radius)).ground(.By(ground)).lines_up(.Is(Some(.Middle))).lies_along(.Is(.Middle))
+}
+
+pub fn active_tab_pill_decorate(
+  v : view::View,
+  front : () -> Bool,
+  active~ : () -> Bool = fn() { true },
+  ground~ : () -> Int64 = fn() { colors().bg_popup_secondary },
+  fallback_ground~ : () -> Int64 = fn() { 0L },
+  edge_w~ : Double = comma_tokens::border_width_default,
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  radius~ : Double = comma_tokens::radius_xs,
+  level~ : Elevation = Xs,
+  shadow_outside~ : Bool = false,
+) -> view::View {
+  if shadow_outside { let _ = v.shadow_outside(.Is(true)) }
+  v.radius(.Is(radius))
+  .ground(.By(fn() { if !front() { 0L } else if active() { ground() } else { fallback_ground() } }))
+  .edge(.By(fn() { if front() && active() { (edge_w, edge_color()) } else { (0.0, 0L) } }))
+  .shadow(.By(fn() { if front() && active() { elevation_shadow(level) } else { (0.0, 0.0, 0L) } }))
 }
 
 pub fn tab_lens_decorate(v : view::View, press : () -> Double, ground~ : () -> Int64 = fn() { colors().bg_secondary }) -> view::View {

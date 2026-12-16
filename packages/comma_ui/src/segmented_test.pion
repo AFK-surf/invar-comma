@@ -4,6 +4,37 @@ import "signals"
 import "ui"
 import "view"
 
+test "segmented indicator follows a resized track on requested frames and then sleeps" {
+  let width = signals::signal(180.0)
+  let mounted : signals::Ref[Option[SegmentedTrack]] = signals::ref_new(None)
+  let tester = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(track) {
+      let _ = segmented_track_decorate(track).row(.Is(true)).width(.By(fn() { Some(width.get()) })).height(.Is(Some(32.0)))
+      let segments = segmented_indicator_node(track, fn() { "right" }, fn() { 4.0 }, fn() { 0xFFFFFFFFL })
+      mounted.v = Some(segments)
+      for key in ["left", "right"] {
+        let item = track.box(fn(node) { let _ = node.grow(.Is(1.0)).height(.Is(Some(32.0))) })
+        segments.register(key, item)
+      }
+    })
+  }, w=400.0, h=100.0)
+  tester.run_for(100.0)
+  let segments = match mounted.v { Some(value) => value; None => { debug_assert(false, "missing track"); return } }
+  let indicator = segments.indicator_view()
+  let original = indicator.rect()
+  debug_assert(original.2 > 0.0 && !tester.frame_requested(), "mounted and idle")
+  width.set(320.0)
+  tester.frame()
+  debug_assert(tester.frame_requested(), "resize schedules a measurement frame")
+  for _tick in 0..<4 { let _ = tester.frame_as_host() }
+  let target = segments.items[1].1.rect()
+  let settled = indicator.rect()
+  debug_assert(target.0 > original.0 + 50.0 && target.2 > original.2 + 50.0, "selection moved and grew")
+  debug_assert((settled.0 - target.0).abs() < 0.5 && (settled.2 - target.2).abs() < 0.5, "indicator follows layout")
+  debug_assert(!tester.frame_requested() && !tester.frame_as_host(), "no further frames at rest")
+  tester.dispose()
+}
+
 test "segmented indicator: ancestor scale 0.99, fallback ratio, sub-pixel rounding, and press scale stripping (#7356)" {
   let empty_r = SegmentedRect::{ x: -1.0, y: -1.0, w: -1.0, h: -1.0 }
   // 1. Small ancestor scale (0.99): |99 - 100| == 1.0, must use ancestor scale (100x32), not fallback 1.0 (99x31.68).
