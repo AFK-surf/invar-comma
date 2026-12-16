@@ -6,6 +6,7 @@
 import "comma_icons"
 import "comma_tokens"
 import "headless"
+import "motion"
 import "paint"
 import "signals"
 import "ui"
@@ -238,9 +239,10 @@ pub fn button_chrome_decorate(
 }
 
 // The hierarchy button also uses this shell, with a layered face and a size-dependent press scale.
-fn button_shell(parent : view::View, label : () -> String, press : (view::View) -> Unit, disabled : () -> Bool, default_on? : () -> Bool, hold? : headless::Hold, loc~ : String = "", body : (view::View, headless::Button) -> Unit) -> view::View {
+fn button_shell(parent : view::View, label : () -> String, press : (view::View) -> Unit, disabled : () -> Bool, default_on? : () -> Bool, hold? : headless::Hold, shell_row~ : Bool = true, loc~ : String = "", body : (view::View, headless::Button) -> Unit) -> view::View {
+  // (`shell_row=false` leaves the row and its cross alignment to the caller)
   headless::button(made_for=loc, parent, label, press, disabled~, default_on?=default_on, hold?=hold, fn(v, b) {
-    let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle)))
+    if shell_row { let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle))) }
     body(v, b)
   })
 }
@@ -734,18 +736,25 @@ pub fn icon_button_control_node(
   center~ : Bool = true,
   shrink_zero~ : Bool = true,
   padded~ : Bool = true,
+  shell_row~ : Bool = true,
+  radius_for? : (view::View) -> view::Live[Double],
   loc~ : String = "",
   body : (view::View, headless::Button) -> Unit,
 ) -> view::View {
-  // (`radius_live`: a live corner radius in place of `radius`; `lines_up_middle` centres its row's content across;
-  // `center`, `shrink_zero` and `padded` may leave the main-axis centring, `shrink(0)` and padding to the caller.)
-  button_shell(parent, label, press, disabled, hold?=hold, loc~, fn(v, b) {
+  // (`radius_live`: a live corner radius in place of `radius`, `radius_for` one made from the button's view ahead of
+  // both; `lines_up_middle` centres its row's content across; `center`, `shrink_zero` and `padded` may leave the
+  // main-axis centring, `shrink(0)` and padding to the caller; `shell_row=false` leaves the row to the caller.)
+  button_shell(parent, label, press, disabled, hold?=hold, shell_row~, loc~, fn(v, b) {
     let _ = v.width(.Is(Some(width))).height(.Is(Some(height.unwrap_or(width))))
     if shrink_zero { let _ = v.shrink(.Is(0.0)) }
     if center { let _ = v.lies_along(.Is(.Middle)) }
     if lines_up_middle { let _ = v.lines_up(.Is(Some(.Middle))) }
     if padded { let _ = v.padding(.Is(padding)) }
-    let _ = v.radius(radius_live.unwrap_or(.Is(radius)))
+    let corner = match radius_for {
+      Some(make) => make(v)
+      None => radius_live.unwrap_or(.Is(radius))
+    }
+    let _ = v.radius(corner)
     if ground is Some(fill) { let _ = v.ground(.By(fill)) }
     if cursor { let _ = v.cursor(.By(fn() { interactive_cursor(disabled~) })) }
     body(v, b)
@@ -775,21 +784,37 @@ pub fn send_button_node(
   row~ : Bool = false,
   min_width_fit~ : Bool = false,
   shrink_zero~ : Bool = true,
+  lit_by? : (view::View, headless::Button) -> Bool,
+  way_ease? : ui::Ease,
   loc~ : String = "",
   body : (view::View, headless::Button, () -> Int64) -> Unit,
 ) -> view::View {
   // (the colour callbacks replace the brand / disabled ground and ink; `duration_ms` / `easing` the state transition;
-  // `row` lays its content in a row centred across, `min_width_fit` keeps it from narrowing below `width`)
+  // `row` lays its content in a row centred across, `min_width_fit` keeps it from narrowing below `width`; `lit_by`
+  // replaces when the hover ground shows; `way_ease` moves both states on node ways with that ease instead.)
   icon_button_control_node(parent, label, press, disabled~, width~, height?=height, radius~, hold?=hold, cursor~, shrink_zero~, lines_up_middle=row, padded=false, loc~, focus_ring=false, fn(v, b) {
     if row { let _ = v.row(.Is(true)) }
     if min_width_fit { let _ = v.min_width(.Is(Some(width))) }
     let live = fn() { !disabled() }
-    let able = eased_by(v, live, duration_ms, easing)
-    let hand = eased_by(v, fn() { lit(v, live) }, duration_ms, easing)
+    let lit_fn = lit_by.unwrap_or(fn(v, _b) { lit(v, live) })
+    let (able_at, hand_at) : (() -> Double, () -> Double) = match way_ease {
+      None => {
+        let able = eased_by(v, live, duration_ms, easing)
+        let hand = eased_by(v, fn() { lit_fn(v, b) }, duration_ms, easing)
+        (fn() { able.shown(v) }, fn() { hand.shown(v) })
+      }
+      Some(ease) => {
+        let able = motion::NodeWay::new(if signals::untracked(live) { 1.0 } else { 0.0 })
+        let hand = motion::NodeWay::new(0.0)
+        v.reacts(live, fn(on : Bool) { able.go_ms(v, if on { 1.0 } else { 0.0 }, duration_ms, ease=ease) })
+        v.reacts(fn() { lit_fn(v, b) }, fn(on : Bool) { hand.go_ms(v, if on { 1.0 } else { 0.0 }, duration_ms, ease=ease) })
+        (fn() { able.shown(v) }, fn() { hand.shown(v) })
+      }
+    }
     let _ = v.ground(.By(fn() {
-      send_button_ground(able.shown(v), hand.shown(v), primary?=read_color(primary), primary_hover?=read_color(primary_hover), disabled_bg?=read_color(disabled_bg))
+      send_button_ground(able_at(), hand_at(), primary?=read_color(primary), primary_hover?=read_color(primary_hover), disabled_bg?=read_color(disabled_bg))
     }))
-    body(v, b, fn() { send_button_ink(able.shown(v), active_ink?=read_color(active_ink), disabled_ink?=read_color(disabled_ink)) })
+    body(v, b, fn() { send_button_ink(able_at(), active_ink?=read_color(active_ink), disabled_ink?=read_color(disabled_ink)) })
     if focus_ring { ring_node(v) }
   })
 }

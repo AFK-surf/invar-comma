@@ -196,11 +196,14 @@ pub fn attachment_pill_node(
   max_width~ : Double = 280.0,
   gap~ : Double = 6.0,
   padding~ : (Double, Double, Double, Double) = (8.0, 5.0, 8.0, 5.0),
+  before_icon? : (view::View) -> Unit,
   loc~ : String = "",
   body : (view::View) -> Unit,
 ) -> view::View {
+  // (`before_icon` runs on the pill after its paint and ahead of the icon slot)
   parent.box(made_for=loc, fn(v) {
     let _ = attachment_pill_decorate(v, ground~, edge_color~, edge_w~, radius~, max_width~, gap~, padding~)
+    if before_icon is Some(setup) { setup(v) }
     if icon is Some(draw) {
       let _ = v.box(fn(slot) {
         let _ = attachment_pill_icon_box_decorate(slot, ground=icon_ground, side=icon_side, radius=icon_radius)
