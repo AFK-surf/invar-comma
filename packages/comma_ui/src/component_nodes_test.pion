@@ -319,3 +319,132 @@ test "icon and send button hooks: live radius, custom palette and no focus ring"
     t.dispose()
   }
 }
+
+fn laid(v : view::View) -> view::LaidFacts {
+  match ui::view_tree() {
+    Some(tree) => match tree.laid_facts(v.id()) { Some(facts) => facts, None => abort("laid facts") }
+    None => abort("view tree")
+  }
+}
+
+test "field frame and icon button leave their default layout to the caller when asked" {
+  for dark in [false, true] {
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      for keep in [true, false] {
+        nodes.push(input_frame_node(p, fn() { false }, min_width_zero=keep, fn(_f) { () }))
+        nodes.push(icon_button_control_node(p, fn() { if keep { "Kept" } else { "Bare" } }, fn(_v) { () }, shell_row=keep, fn(_v, _b) { () }))
+      }
+    }, dark~)
+    t.run_shown(50.0)
+    debug_assert(laid(nodes[0]).min_w == 0.0, "default minimum width zero")
+    debug_assert(laid(nodes[2]).min_w.is_nan(), "min_width_zero=false says no minimum width")
+    debug_assert(laid(nodes[1]).row && !laid(nodes[3]).row, "shell_row=false leaves the row unsaid")
+    t.dispose()
+  }
+}
+
+test "field frame exact hooks: edge override and setup ahead of the paint" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let hot = signals::signal(true)
+    let order : Array[String] = []
+    let set_up : Array[view::View] = []
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      nodes.push(input_frame_node(p, fn() { false }, flat=true, edge_override=fn() { if hot.get() { Some((2.0, 0x336699ffL)) } else { None } },
+        before_decorate=fn(f) {
+          order.push("setup")
+          set_up.push(f)
+          let _ = f.ground(.Is(0x123456ffL))
+          let _ = f.box(fn(editor) { let _ = editor.width(.Is(Some(30.0))).height(.Is(Some(12.0))) })
+        }, fn(f) {
+          order.push("body")
+          let _ = f.width(.Is(Some(120.0))).height(.Is(Some(32.0)))
+      }))
+      nodes.push(input_frame_node(p, fn() { false }, edge_override=fn() { if hot.get() { Some((2.0, 0x336699ffL)) } else { None } },
+        min_width_zero=false, fn(f) { let _ = f.width(.Is(Some(120.0))).height(.Is(Some(36.0))) }))
+    }, dark~)
+    t.run_shown(50.0)
+    debug_assert(order.length() == 2 && order[0] == "setup" && order[1] == "body", "setup before body, once")
+    debug_assert(set_up[0].id() == nodes[0].id(), "setup gets the frame")
+    let kids = nodes[0].kids()
+    debug_assert(kids.length() == 2 && kids[0].rect().2 == 30.0, "editor mounted ahead of the flat rule")
+    debug_assert(drawn_in(t, nodes[0].rect(), fn(d) { d.ground == 0x123456ffL }) is None, "paint applied after setup")
+    debug_assert(drawn_in(t, nodes[1].rect(), fn(d) { d.edge == (2.0, 0x336699ffL) && d.h == 36.0 }) is Some(_), "edge override")
+    hot.set(false)
+    t.run_shown(100.0)
+    debug_assert(drawn_in(t, nodes[1].rect(), fn(d) { d.edge == (1.0, c.border_primary) && d.h == 36.0 }) is Some(_), "default edge back")
+    t.dispose()
+  }
+}
+
+test "icon button exact hooks: caller-owned row and a radius made from its view" {
+  for dark in [false, true] {
+    let made : Array[view::View] = []
+    let views : Array[view::View] = []
+    let t = case(fn(p) {
+      views.push(icon_button_control_node(p, fn() { "Stack" }, fn(_v) { () }, width=40.0, height=60.0, shell_row=false,
+        radius_live=.Is(3.0), radius_for=fn(v) { made.push(v); .By(fn() { 9.0 }) }, ground=fn() { 0x112233ffL }, center=false,
+        padded=false, fn(v, _b) {
+          for _ in 0..<2 { let _ = v.box(fn(dot) { let _ = dot.width(.Is(Some(10.0))).height(.Is(Some(10.0))).points(.Is(false)) }) }
+      }))
+      views.push(icon_button_control_node(p, fn() { "Row" }, fn(_v) { () }, width=40.0, center=false, padded=false, fn(v, _b) {
+        for _ in 0..<2 { let _ = v.box(fn(dot) { let _ = dot.width(.Is(Some(10.0))).height(.Is(Some(10.0))).points(.Is(false)) }) }
+      }))
+    }, dark~)
+    t.run_shown(50.0)
+    debug_assert(made.length() == 1 && made[0].id() == views[0].id(), "radius_for gets the button")
+    debug_assert(drawn_in(t, rect_of(t, .Button, "Stack"), fn(d) { d.ground == 0x112233ffL && d.radius == 9.0 }) is Some(_), "radius_for wins")
+    let stacked = views[0].kids()
+    debug_assert(stacked[1].rect().1 >= stacked[0].rect().1 + 10.0 && stacked[1].rect().0 == stacked[0].rect().0, "no shell row")
+    let rowed = views[1].kids()
+    debug_assert(rowed[1].rect().0 >= rowed[0].rect().0 + 10.0 && rowed[1].rect().1 == rowed[0].rect().1, "default shell row")
+    t.dispose()
+  }
+}
+
+test "attachment pill runs its setup ahead of the icon slot" {
+  for dark in [false, true] {
+    let order : Array[String] = []
+    let pills : Array[view::View] = []
+    let t = case(fn(p) {
+      pills.push(attachment_pill_node(p, before_icon=fn(v) {
+        order.push("setup")
+        let _ = v.box(fn(tag) { let _ = tag.width(.Is(Some(7.0))).height(.Is(Some(7.0))) })
+      }, icon=fn(_slot) { order.push("icon") }, fn(_v) { order.push("body") }))
+    }, dark~)
+    t.run_shown(50.0)
+    debug_assert(order.length() == 3 && order[0] == "setup" && order[1] == "icon" && order[2] == "body", "setup, icon, body")
+    let kids = pills[0].kids()
+    debug_assert(kids.length() == 2 && kids[0].rect().2 == 7.0 && kids[1].rect().2 == 20.0, "setup child ahead of the icon slot")
+    t.dispose()
+  }
+}
+
+test "send button exact hooks: node ways with an ease and a caller's lit state" {
+  for dark in [false, true] {
+    let off = signals::signal(false)
+    let hot = signals::signal(true)
+    let t = case(fn(p) {
+      let _ = send_button_node(p, fn() { "Send" }, fn(_v) { () }, width=36.0, disabled=fn() { off.get() },
+        primary=fn() { 0x204060ffL }, primary_hover=fn() { 0x305070ffL }, disabled_bg=fn() { 0x404040ffL },
+        active_ink=fn() { 0xf0f0f0ffL }, disabled_ink=fn() { 0x808080ffL }, duration_ms=120.0, way_ease=.Out,
+        lit_by=fn(_v, _b) { hot.get() }, focus_ring=false, fn(v, _b, ink) {
+          let _ = v.box(fn(mark) { let _ = mark.width(.Is(Some(10.0))).height(.Is(Some(10.0))).ground(.By(ink)).points(.Is(false)) })
+      })
+    }, dark~)
+    t.run_shown(300.0)
+    let send = rect_of(t, .Button, "Send")
+    debug_assert(chrome_ground(t, send) == 0x305070ffL, "lit from the start")
+    debug_assert(drawn_in(t, send, fn(d) { d.w == 10.0 && d.ground == 0xf0f0f0ffL }) is Some(_), "able ink")
+    hot.set(false)
+    t.run_shown(300.0)
+    debug_assert(chrome_ground(t, send) == 0x204060ffL, "unlit eases back")
+    off.set(true)
+    t.run_shown(300.0)
+    debug_assert(chrome_ground(t, send) == 0x404040ffL, "disabled ground")
+    debug_assert(drawn_in(t, send, fn(d) { d.w == 10.0 && d.ground == 0x808080ffL }) is Some(_), "disabled ink")
+    t.dispose()
+  }
+}
