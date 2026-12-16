@@ -1,0 +1,116 @@
+import "comma_tokens"
+import "view"
+
+// Compare the completed draw lists, including the border, gradient, inset and outer shadow layers.
+fn decoration_frame(dark : Bool, decorate : (view::View) -> view::View) -> String {
+  let t = case(fn(page) {
+    let _ = page.box(fn(v) {
+      let _ = decorate(v.width(.Is(Some(120.0))).height(.Is(Some(40.0))))
+    })
+  }, dark=dark)
+  t.drawn_instances_text()
+}
+
+test "field edge prioritizes contrast on hover and falls back through hover to the theme" {
+  for dark in [false, true] {
+    set_dark(Some(dark))
+    let rest = (1.0, colors().border_primary)
+    debug_assert(field_edge() == rest && field_edge(hot=true) == rest, "default")
+    debug_assert(field_edge(high_contrast=true, hover_ink=1L, high_contrast_ink=2L) == rest, "cold")
+    debug_assert(field_edge(hot=true, hover_ink=1L, high_contrast_ink=2L) == (1.0, 1L), "hover")
+    debug_assert(field_edge(hot=true, high_contrast=true, hover_ink=1L) == (1.0, 1L), "missing contrast")
+    debug_assert(field_edge(hot=true, high_contrast=true, hover_ink=1L, high_contrast_ink=2L) == (1.0, 2L), "contrast")
+  }
+  set_dark(None)
+}
+
+test "field focus and error take precedence over a resting edge override" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let custom = (1.5, 0x123456FFL)
+    for sample in [
+      (false, false, false, (1.0, c.border_primary), 0L),
+      (true, false, false, (2.0, c.border_brand), focus_ink_brand()),
+      (false, true, false, (1.0, c.border_error), 0L),
+      (true, true, false, (2.0, c.border_error_solid), focus_ink_error()),
+      (true, true, true, (0.0, 0L), 0L),
+    ] {
+      let (writing, invalid, flat, edge, ring) = sample
+      for override_on in [false, true] {
+        let actual = decoration_frame(dark, fn(v) {
+          input_frame_decorate(v, fn() { writing }, invalid=fn() { invalid }, flat=flat, radius=fn() { 11.0 }, edge_override=fn() {
+            debug_assert(!writing && !invalid && !flat, "only read while resting")
+            if override_on { Some(custom) } else { None }
+          })
+        })
+        let expected = decoration_frame(dark, fn(v) {
+          if flat { return v }
+          let e = if override_on && !writing && !invalid { custom } else { edge }
+          let _ = v.radius(.Is(11.0)).ground(.Is(c.bg_primary)).edge(.Is(e)).shadow(.Is(elevation_shadow(.Xs, dark=dark))).shadow_outside(.Is(true))
+          if writing { let _ = v.ring(.Is((focus_ring_width(), 0.0, ring))) }
+          v
+        })
+        debug_assert(actual == expected, "input state")
+      }
+    }
+    let disabled = decoration_frame(dark, fn(v) { input_frame_decorate(v, fn() { false }, disabled=fn() { true }) })
+    debug_assert(disabled == decoration_frame(dark, fn(v) { host_surface_decorate(v, radius=comma_tokens::radius_md, level=Xs, edge_w=1.0, ground=fn() { c.bg_disabled }) }), "disabled")
+  }
+}
+
+test "search, toolbar and media controls share the host outline and elevation" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let host = fn(width : Double, ink : Int64, bg : Int64, radius : Double, level : Elevation) {
+      decoration_frame(dark, fn(v) { host_surface_decorate(v, radius=radius, level=level, ground=fn() { bg }, edge_w=width, edge_color=fn() { ink }) })
+    }
+    let r = comma_tokens::radius_md
+    debug_assert(decoration_frame(dark, fn(v) { search_field_decorate(v) }) == host(1.0, c.border_primary, c.bg_primary, r, Xs), "search")
+    debug_assert(decoration_frame(dark, fn(v) { search_field_decorate(v, radius=fn() { 15.0 }, edge_color=fn() { c.border_brand }) }) == host(1.0, c.border_brand, c.bg_primary, 15.0, Xs), "custom search")
+    debug_assert(decoration_frame(dark, fn(v) { toolbar_surface_decorate(v) }) == host(0.5, c.border_primary, c.bg_primary, r, Xs), "toolbar")
+    debug_assert(decoration_frame(dark, fn(v) { toolbar_surface_decorate(v, radius=18.0, level=Md, edge_w=1.0, edge_color=fn() { c.border_brand }, ground=fn() { c.bg_secondary }) }) == host(1.0, c.border_brand, c.bg_secondary, 18.0, Md), "custom toolbar")
+    debug_assert(decoration_frame(dark, fn(v) { dark_stage_surface_decorate(v) }) == host(0.5, 0xFFFFFF24L, 0x141518D9L, r, Xs), "media")
+  }
+}
+
+test "custom button chrome preserves the caller ground and settles on press" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    for sample in [(Surface::Flat, true, 0.0), (Surface::Lit, true, 0.0), (Surface::Lit, true, 0.5), (Surface::Lit, false, 0.0), (Surface::Bare, true, 0.0)] {
+      let (surface, live, press) = sample
+      for ink in [0L, c.border_primary] {
+        let actual = decoration_frame(dark, fn(v) {
+          button_chrome_decorate(v.ground(.Is(c.bg_secondary)), surface, live=fn() { live }, pressed=fn() { press }, edge_color=fn() { ink }, radius=13.0)
+        })
+        let expected = decoration_frame(dark, fn(v) {
+          let _ = v.ground(.Is(c.bg_secondary)).radius(.Is(13.0))
+          if ink != 0L {
+            let _ = v.edge(.Is((1.0, ink)))
+            if live { let _ = v.shadow(.Is(elevation_shadow(.Xs, dark=dark))).shadow_outside(.Is(true)) }
+          }
+          if live && surface != Surface::Flat && press == 0.0 { let _ = v.gradient(.Is(Some(surface_sheen()))) }
+          if live && surface == Surface::Lit { let _ = v.inset_shadows(.Is(surface_insets(.Lit, press > 0.0, dark))) }
+          v
+        })
+        debug_assert(actual == expected, "custom button layers")
+      }
+    }
+  }
+}
+
+test "button palettes expose resting and hover colors for all hierarchies" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let check = fn(h : Hierarchy, rest : (Int64, Int64, Int64), hot : (Int64, Int64, Int64)) {
+      debug_assert(button_looks(h, c) == (rest, hot), "button palette")
+    }
+    check(.Primary, (c.button_primary_bg, c.button_primary_border, c.button_primary_fg), (c.button_primary_bg_hover, c.button_primary_border_hover, c.button_primary_fg))
+    check(.Destructive, (c.button_primary_error_bg, c.button_primary_error_border, c.button_primary_error_fg), (c.button_primary_error_bg_hover, c.button_primary_error_border_hover, c.button_primary_error_fg))
+    check(.SecondaryGray, (c.button_secondary_bg, c.button_secondary_border, c.button_secondary_fg), (c.bg_secondary, c.button_secondary_border, c.text_primary))
+    check(.SecondaryColor, (c.button_secondary_color_bg, c.button_secondary_color_border, c.button_secondary_color_fg), (c.button_secondary_color_bg_hover, c.button_secondary_color_border_hover, c.button_secondary_color_fg_hover))
+    check(.TertiaryGray, (alpha(c.button_tertiary_bg_hover, 0.0), 0L, c.button_tertiary_fg), (c.button_tertiary_bg_hover, 0L, c.button_tertiary_fg_hover))
+    check(.TertiaryColor, (alpha(c.button_tertiary_color_bg_hover, 0.0), 0L, c.button_tertiary_color_fg), (c.button_tertiary_color_bg_hover, 0L, c.button_tertiary_color_fg_hover))
+    check(.LinkGray, (0L, 0L, c.button_tertiary_fg), (0L, 0L, c.button_tertiary_fg_hover))
+    check(.LinkColor, (0L, 0L, c.button_tertiary_color_fg), (0L, 0L, c.button_tertiary_color_fg_hover))
+  }
+}

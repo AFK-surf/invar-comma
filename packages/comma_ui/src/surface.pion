@@ -48,6 +48,19 @@ pub fn host_surface_decorate(v : view::View, level~ : Elevation = Md, ground~ : 
   })).shadow_outside(.Is(true))
 }
 
+/// Translucent controls over media keep the same contrast in both themes.
+pub let dark_stage_surface_bg : Int64 = 0x141518D9L
+pub let dark_stage_surface_edge : Int64 = 0xFFFFFF24L
+
+pub fn dark_stage_surface_decorate(v : view::View, radius~ : Double = comma_tokens::radius_md, edge_w~ : Double = comma_tokens::border_width_0_5, level~ : Elevation = Xs, clips? : Bool) -> view::View {
+  host_surface_decorate(v, radius=radius, ground=fn() { dark_stage_surface_bg }, edge_w=edge_w, edge_color=fn() { dark_stage_surface_edge }, level=level, clips?=clips)
+}
+
+/// A raised toolbar or window control with a theme-aware ground and hairline.
+pub fn toolbar_surface_decorate(v : view::View, radius~ : Double = comma_tokens::radius_md, ground~ : () -> Int64 = fn() { colors().bg_primary }, edge_w~ : Double = comma_tokens::border_width_0_5, edge_color~ : () -> Int64 = fn() { colors().border_primary }, level~ : Elevation = Xs, clips? : Bool) -> view::View {
+  host_surface_decorate(v, radius=radius, ground=ground, edge_w=edge_w, edge_color=edge_color, level=level, clips?=clips)
+}
+
 pub fn quiet_card_ground_style() -> ui::Style {
   ui::css("bg=Card border=B0_5 border_color=Line")
 }

@@ -11,6 +11,62 @@ import "signals"
 import "ui"
 import "view"
 
+/// The resting field edge. A nonzero contrast ink takes precedence on hover.
+pub fn field_edge(hot~ : Bool = false, high_contrast~ : Bool = false, hover_ink~ : Int64 = 0L, high_contrast_ink~ : Int64 = 0L) -> (Double, Int64) {
+  let ink = if hot && high_contrast && high_contrast_ink != 0L {
+    high_contrast_ink
+  } else if hot && hover_ink != 0L {
+    hover_ink
+  } else {
+    colors().border_primary
+  }
+  (comma_tokens::border_width_default, ink)
+}
+
+/// Paint the field without changing its editing or focus behavior. Only a valid, resting field accepts an edge override.
+pub fn input_frame_decorate(
+  f : view::View,
+  writing : () -> Bool,
+  disabled~ : () -> Bool = fn() { false },
+  invalid~ : () -> Bool = fn() { false },
+  flat~ : Bool = false,
+  radius~ : () -> Double = fn() { comma_tokens::radius_md },
+  edge_override? : () -> Option[(Double, Int64)],
+) -> view::View {
+  face(
+    f,
+    fn() { if flat { 0.0 } else { radius() } },
+    fn() { let c = colors(); if flat { 0L } else if disabled() { c.bg_disabled } else { c.bg_primary } },
+    edge=fn() {
+      if flat {
+        return (0.0, 0L)
+      }
+      match (invalid(), writing()) {
+        (true, true) => (2.0, colors().border_error_solid)
+        (true, false) => (comma_tokens::border_width_default, colors().border_error)
+        (false, true) => (2.0, colors().border_brand)
+        (false, false) =>
+        match edge_override {
+          Some(edge) => match edge() { Some(e) => e; None => field_edge() }
+          None => field_edge()
+        }
+      }
+    },
+    shadow=fn() { if flat { [] } else { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) } },
+  )
+  // (focused: the 4px focus ring round it, brand or error)
+  f.ring(view::Live::By(fn() {
+    if writing() && !flat { (focus_ring_width(), 0.0, if invalid() { focus_ink_error() } else { focus_ink_brand() }) } else { (0.0, 0.0, 0L) }
+  }))
+}
+
+/// A search field with a live corner radius and a single outer shadow.
+pub fn search_field_decorate(v : view::View, radius~ : () -> Double = fn() { comma_tokens::radius_md }, edge_color~ : () -> Int64 = fn() { colors().border_primary }) -> view::View {
+  v.radius(.By(radius)).ground(.By(fn() { colors().bg_primary }))
+  .edge(.By(fn() { (comma_tokens::border_width_default, edge_color()) }))
+  .shadow(.By(fn() { elevation_shadow(.Xs) })).shadow_outside(.Is(true))
+}
+
 ///|
 /// Comma's input in `parent` editing `field`, of `size` (sm `min-h-9 px-3 py-2`, md `min-h-10 px-3.5 py-2`, its words
 /// text-sm `text-primary`, `placeholder:text-placeholder`); `leading` / `trailing` icons (`text-quaternary`, sm 16 at
@@ -63,28 +119,7 @@ pub fn input_node(
     .alpha(view::Live::By(fn() { if disabled() { 0.6 } else { 1.0 } }))
     .points(view::Live::By(disabled))
     .cursor(view::Live::By(fn() { Some(if disabled() { view::Cursor::NotAllowed } else { view::Cursor::IBeam }) }))
-    face(
-      f,
-      fn() { if flat { 0.0 } else { comma_tokens::radius_md } },
-      fn() { let c = colors(); if flat { 0L } else if disabled() { c.bg_disabled } else { c.bg_primary } },
-      edge=fn() {
-        let c = colors()
-        if flat {
-          return (0.0, 0L)
-        }
-        match (invalid(), writing()) {
-          (true, true) => (2.0, c.border_error_solid)
-          (true, false) => (comma_tokens::border_width_default, c.border_error)
-          (false, true) => (2.0, c.border_brand)
-          (false, false) => (comma_tokens::border_width_default, c.border_primary)
-        }
-      },
-      shadow=fn() { if flat { [] } else { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) } },
-    )
-    // (focused: the 4px focus ring round it, brand or error)
-    let _ = f.ring(view::Live::By(fn() {
-      if writing() && !flat { (focus_ring_width(), 0.0, if invalid() { focus_ink_error() } else { focus_ink_brand() }) } else { (0.0, 0.0, 0L) }
-    }))
+    let _ = input_frame_decorate(f, writing, disabled=disabled, invalid=invalid, flat=flat)
     if flat {
       let _ = f.box(fn(rule : view::View) -> Unit {
         let _ = rule.over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(0.0))).height(view::Live::Is(Some(comma_tokens::border_width_0_5))).points(view::Live::Is(false)).ground(view::Live::By(fn() { colors().border_primary }))

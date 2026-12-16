@@ -99,7 +99,7 @@ fn Size::press(self : Size, icon_only : Bool) -> Double {
 
 ///|
 /// What a hierarchy is drawn in at rest and under the hand: (ground, edge, words) each; 0 none.
-fn looks(h : Hierarchy, c : comma_tokens::Colors) -> ((Int64, Int64, Int64), (Int64, Int64, Int64)) {
+pub fn button_looks(h : Hierarchy, c : comma_tokens::Colors) -> ((Int64, Int64, Int64), (Int64, Int64, Int64)) {
   match h {
     Hierarchy::Primary =>
     (
@@ -202,6 +202,27 @@ pub fn surface_insets(s : Surface, held : Bool, dark : Bool) -> Array[paint::Ins
     (Surface::Flat, true) => [paint::inset_shadow(color=alpha(0x000000FFL, 0.06), dy=1.0, blur=1.5)]
     (Surface::Bare, _) => []
   }
+}
+
+/// Chrome for custom buttons with caller-owned ground and content. Flat skips sheen and insets.
+/// A live outlined button keeps its outer shadow throughout the press.
+pub fn button_chrome_decorate(
+  v : view::View,
+  surface : Surface,
+  live~ : () -> Bool = fn() { true },
+  pressed~ : () -> Double = fn() { 0.0 },
+  edge_color~ : () -> Int64 = fn() { 0L },
+  radius~ : Double = comma_tokens::radius_md,
+) -> view::View {
+  v.radius(.Is(radius))
+  .gradient(.By(fn() { if surface != Surface::Flat && live() && pressed() == 0.0 { Some(surface_sheen()) } else { None } }))
+  .inset_shadows(.By(fn() { if surface != Surface::Flat && live() { surface_insets(surface, pressed() > 0.0, is_dark()) } else { [] } }))
+  .edge(.By(fn() {
+    let ink = edge_color()
+    if ink == 0L { (0.0, 0L) } else { (comma_tokens::border_width_default, ink) }
+  }))
+  .shadow(.By(fn() { if live() && edge_color() != 0L { elevation_shadow(.Xs) } else { (0.0, 0.0, 0L) } }))
+  .shadow_outside(.Is(true))
 }
 
 fn is_link(h : Hierarchy) -> Bool {
@@ -309,7 +330,7 @@ pub fn button_node(
       }
       let now = fn() -> (Int64, Int64, Int64) {
         let c = colors()
-        let (rest0, on0) = looks(hierarchy, c)
+        let (rest0, on0) = button_looks(hierarchy, c)
         // (`--comma-button-hover-bg` set by the caller: the ground under the hand, none at rest)
         let (rest, on) = match hover_ground {
           Some(hg) => ((alpha(hg(), 0.0), rest0.1, rest0.2), (hg(), on0.1, on0.2))
