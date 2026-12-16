@@ -87,19 +87,32 @@ pub fn input_frame_node(
   shadow? : () -> (Double, Double, Int64),
   shadow_outside~ : Bool = false,
   alpha_disabled~ : Double = 0.6,
+  row~ : Bool = true,
+  radius_by? : () -> Double,
+  active~ : () -> Bool = fn() { true },
+  manage_alpha~ : Bool = true,
+  points_disabled~ : Bool = true,
+  cursor_by? : () -> Option[view::Cursor],
   loc~ : String = "",
   body : (view::View) -> Unit,
 ) -> view::View {
+  // (`row=false` stacks the frame's content and leaves its cross alignment alone; `radius_by` a live corner radius
+  // in place of `radius`; `active` passed on to the frame's paint; `manage_alpha` / `points_disabled` let the caller
+  // own the disabled fade and pointer handling; `cursor_by` replaces the I-beam / not-allowed cursor.)
   parent.box(made_for=loc, fn(f) {
-    let _ = f.row(.Is(true)).lines_up(.Is(Some(if multiline { view::Along::Start } else { view::Along::Middle })))
-    .min_width(.Is(Some(0.0))).alpha(.By(fn() { if disabled() { alpha_disabled } else { 1.0 } }))
-    .points(.By(disabled)).cursor(.By(fn() { Some(if disabled() { view::Cursor::NotAllowed } else { view::Cursor::IBeam }) }))
+    let _ = f.row(.Is(row))
+    if row { let _ = f.lines_up(.Is(Some(if multiline { view::Along::Start } else { view::Along::Middle }))) }
+    let _ = f.min_width(.Is(Some(0.0)))
+    if manage_alpha { let _ = f.alpha(.By(fn() { if disabled() { alpha_disabled } else { 1.0 } })) }
+    if points_disabled { let _ = f.points(.By(disabled)) }
+    let _ = f.cursor(.By(cursor_by.unwrap_or(fn() { Some(if disabled() { view::Cursor::NotAllowed } else { view::Cursor::IBeam }) })))
     if min_height is Some(h) { let _ = f.min_height(.By(h)) }
     if height is Some(h) { let _ = f.height(.By(h)) }
+    let rad = radius_by.unwrap_or(fn() { radius })
     if search && !flat {
-      let _ = search_field_decorate(f, radius=fn() { radius }, shadow_outside~)
+      let _ = search_field_decorate(f, radius=rad, shadow_outside~)
     } else {
-      let _ = input_frame_decorate(f, writing, disabled~, invalid~, flat~, radius=fn() { radius })
+      let _ = input_frame_decorate(f, writing, disabled~, invalid~, flat~, active~, radius=rad)
       .shadow_outside(.Is(shadow_outside))
     }
     if ground is Some(fill) { let _ = f.ground(.By(fill)) }

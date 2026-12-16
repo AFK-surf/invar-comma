@@ -34,19 +34,31 @@ pub fn tooltip_surface_node(
   max_width~ : Double = 320.0,
   radius~ : Double = comma_tokens::radius_md,
   ground~ : () -> Int64 = fn() { colors().tooltip_bg },
+  padding? : (Double, Double, Double, Double),
+  level? : Elevation,
+  points_off~ : Bool = true,
   in_node~ : Bool = false,
   loc~ : String = "",
   body : (view::View) -> Unit,
 ) -> view::View {
+  // (`padding`: a fixed padding in place of the one following `has_supporting`; `level`: a host surface of that
+  // elevation in place of the tooltip face; `points_off=false` leaves the surface's pointer handling alone)
   let build = fn(t : view::View) -> Unit {
-    let _ = t
-    .padding(view::Live::By(fn() {
-      let py = if has_supporting() { comma_tokens::space_md } else { comma_tokens::space_xs }
-      (comma_tokens::space_md, py, comma_tokens::space_md, py)
-    }))
-    .max_width(view::Live::Is(Some(max_width)))
-    .points(view::Live::Is(false))
-    face(t, fn() { radius }, ground, edge=fn() { (comma_tokens::border_width_0_5, colors().tooltip_border) }, shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) })
+    match padding {
+      Some(p) => { let _ = t.padding(view::Live::Is(p)) }
+      None => {
+        let _ = t.padding(view::Live::By(fn() {
+          let py = if has_supporting() { comma_tokens::space_md } else { comma_tokens::space_xs }
+          (comma_tokens::space_md, py, comma_tokens::space_md, py)
+        }))
+      }
+    }
+    let _ = t.max_width(view::Live::Is(Some(max_width)))
+    if points_off { let _ = t.points(view::Live::Is(false)) }
+    match level {
+      Some(lv) => { let _ = host_surface_decorate(t, level=lv, radius~, ground~) }
+      None => face(t, fn() { radius }, ground, edge=fn() { (comma_tokens::border_width_0_5, colors().tooltip_border) }, shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) })
+    }
     body(t)
   }
   if in_node { build(parent); parent } else { parent.box(made_for=loc, build) }

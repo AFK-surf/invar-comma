@@ -729,12 +729,23 @@ pub fn icon_button_control_node(
   cursor~ : Bool = true,
   focus_ring~ : Bool = true,
   hold? : headless::Hold,
+  radius_live? : view::Live[Double],
+  lines_up_middle~ : Bool = false,
+  center~ : Bool = true,
+  shrink_zero~ : Bool = true,
+  padded~ : Bool = true,
   loc~ : String = "",
   body : (view::View, headless::Button) -> Unit,
 ) -> view::View {
+  // (`radius_live`: a live corner radius in place of `radius`; `lines_up_middle` centres its row's content across;
+  // `center`, `shrink_zero` and `padded` may leave the main-axis centring, `shrink(0)` and padding to the caller.)
   button_shell(parent, label, press, disabled, hold?=hold, loc~, fn(v, b) {
     let _ = v.width(.Is(Some(width))).height(.Is(Some(height.unwrap_or(width))))
-    .shrink(.Is(0.0)).lies_along(.Is(.Middle)).padding(.Is(padding)).radius(.Is(radius))
+    if shrink_zero { let _ = v.shrink(.Is(0.0)) }
+    if center { let _ = v.lies_along(.Is(.Middle)) }
+    if lines_up_middle { let _ = v.lines_up(.Is(Some(.Middle))) }
+    if padded { let _ = v.padding(.Is(padding)) }
+    let _ = v.radius(radius_live.unwrap_or(.Is(radius)))
     if ground is Some(fill) { let _ = v.ground(.By(fill)) }
     if cursor { let _ = v.cursor(.By(fn() { interactive_cursor(disabled~) })) }
     body(v, b)
@@ -752,15 +763,38 @@ pub fn send_button_node(
   height? : Double,
   radius~ : Double = comma_tokens::radius_full,
   hold? : headless::Hold,
+  primary? : () -> Int64,
+  primary_hover? : () -> Int64,
+  disabled_bg? : () -> Int64,
+  active_ink? : () -> Int64,
+  disabled_ink? : () -> Int64,
+  duration_ms~ : Double = comma_tokens::css_button_state_duration,
+  easing~ : comma_tokens::Bezier = comma_tokens::css_button_state_easing,
+  focus_ring~ : Bool = true,
+  cursor~ : Bool = true,
+  row~ : Bool = false,
+  min_width_fit~ : Bool = false,
+  shrink_zero~ : Bool = true,
   loc~ : String = "",
   body : (view::View, headless::Button, () -> Int64) -> Unit,
 ) -> view::View {
-  icon_button_control_node(parent, label, press, disabled~, width~, height?=height, radius~, hold?=hold, loc~, focus_ring=false, fn(v, b) {
+  // (the colour callbacks replace the brand / disabled ground and ink; `duration_ms` / `easing` the state transition;
+  // `row` lays its content in a row centred across, `min_width_fit` keeps it from narrowing below `width`)
+  icon_button_control_node(parent, label, press, disabled~, width~, height?=height, radius~, hold?=hold, cursor~, shrink_zero~, lines_up_middle=row, padded=false, loc~, focus_ring=false, fn(v, b) {
+    if row { let _ = v.row(.Is(true)) }
+    if min_width_fit { let _ = v.min_width(.Is(Some(width))) }
     let live = fn() { !disabled() }
-    let able = eased_by(v, live, comma_tokens::css_button_state_duration, comma_tokens::css_button_state_easing)
-    let hand = eased_by(v, fn() { lit(v, live) }, comma_tokens::css_button_state_duration, comma_tokens::css_button_state_easing)
-    let _ = v.ground(.By(fn() { send_button_ground(able.shown(v), hand.shown(v)) }))
-    body(v, b, fn() { send_button_ink(able.shown(v)) })
-    ring_node(v)
+    let able = eased_by(v, live, duration_ms, easing)
+    let hand = eased_by(v, fn() { lit(v, live) }, duration_ms, easing)
+    let _ = v.ground(.By(fn() {
+      send_button_ground(able.shown(v), hand.shown(v), primary?=read_color(primary), primary_hover?=read_color(primary_hover), disabled_bg?=read_color(disabled_bg))
+    }))
+    body(v, b, fn() { send_button_ink(able.shown(v), active_ink?=read_color(active_ink), disabled_ink?=read_color(disabled_ink)) })
+    if focus_ring { ring_node(v) }
   })
+}
+
+// (an optional colour callback's value now)
+fn read_color(c : Option[() -> Int64]) -> Option[Int64] {
+  match c { Some(f) => Some(f()), None => None }
 }
