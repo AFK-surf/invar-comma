@@ -238,8 +238,8 @@ pub fn button_chrome_decorate(
 }
 
 // The hierarchy button also uses this shell, with a layered face and a size-dependent press scale.
-fn button_shell(parent : view::View, label : () -> String, press : (view::View) -> Unit, disabled : () -> Bool, hold? : headless::Hold, loc~ : String = "", body : (view::View, headless::Button) -> Unit) -> view::View {
-  headless::button(made_for=loc, parent, label, press, disabled~, hold?=hold, fn(v, b) {
+fn button_shell(parent : view::View, label : () -> String, press : (view::View) -> Unit, disabled : () -> Bool, default_on? : () -> Bool, hold? : headless::Hold, loc~ : String = "", body : (view::View, headless::Button) -> Unit) -> view::View {
+  headless::button(made_for=loc, parent, label, press, disabled~, default_on?=default_on, hold?=hold, fn(v, b) {
     let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle)))
     body(v, b)
   })
@@ -253,23 +253,28 @@ pub fn button_control_node(
   press : (view::View) -> Unit,
   surface : Surface,
   ground : () -> Int64,
-  edge_color~ : () -> Int64 = fn() { 0L },
+  edge_color? : () -> Int64,
   live~ : () -> Bool = fn() { true },
   pressed? : () -> Double,
   disabled~ : () -> Bool = fn() { false },
   radius~ : Double = comma_tokens::radius_md,
   shadow_outside~ : Bool = true,
+  default_on? : () -> Bool,
   hold? : headless::Hold,
   loc~ : String = "",
   body : (view::View, headless::Button) -> Unit,
 ) -> view::View {
-  button_shell(parent, label, press, disabled, hold?=hold, loc~, fn(v, b) {
+  button_shell(parent, label, press, disabled, default_on?=default_on, hold?=hold, loc~, fn(v, b) {
     let _ = v.ground(.By(ground))
     if surface == Surface::Bare {
-      let _ = v.radius(.Is(radius)).edge(.By(fn() { button_outline(edge_color()) }))
+      let _ = v.radius(.Is(radius))
+      if edge_color is Some(ink) {
+        let _ = v.edge(.By(fn() { button_outline(ink()) }))
+      }
     } else {
+      let outline = edge_color.unwrap_or(fn() { 0L })
       let progress = pressed.unwrap_or(fn() { if v.pressed() { 1.0 } else { 0.0 } })
-      let _ = button_chrome_decorate(v, surface, live=fn() { !disabled() && live() }, pressed=progress, edge_color~, radius~, shadow_outside~)
+      let _ = button_chrome_decorate(v, surface, live=fn() { !disabled() && live() }, pressed=progress, edge_color=outline, radius~, shadow_outside~)
     }
     body(v, b)
   })

@@ -40,6 +40,40 @@ test "button control uses native presses, keeps bare outlines flat and suppresse
   }
 }
 
+fn bare_button_bindings(edge_color? : () -> Int64) -> Int {
+  let t = case(fn(p) {
+    let _ = button_control_node(p, fn() { "Plain" }, fn(_v) { () }, .Bare, fn() { 0L },
+      edge_color?=edge_color, fn(b, _control) { let _ = b.width(90.0).height(36.0) })
+  })
+  t.frame()
+  let count = match ui::view_tree() { Some(tree) => tree.work().bound_once, None => -1 }
+  t.dispose()
+  count
+}
+
+test "bare buttons bind an outline only when supplied" {
+  // Constant bindings run once and are released before the first frame ends.
+  let plain = bare_button_bindings()
+  debug_assert(bare_button_bindings(edge_color=fn() { 0L }) == plain + 1, "only the explicit outline adds a binding")
+}
+
+test "bare buttons follow the default action signal" {
+  let active = signals::signal(false)
+  let hits = signals::ref_new(0)
+  let t = case(fn(p) {
+    let _ = p.modal(true)
+    let _ = button_control_node(p, fn() { "Apply" }, fn(_v) { hits.v = hits.v + 1 }, .Bare, fn() { 0L },
+      default_on=fn() { active.get() }, fn(b, _control) { let _ = b.width(90.0).height(36.0) })
+  })
+  t.key(ui::key_enter)
+  debug_assert(hits.v == 0, "inactive button ignores Enter")
+  active.set(true)
+  t.frame()
+  t.key(ui::key_enter)
+  debug_assert(hits.v == 1, "Enter invokes the default action")
+  t.dispose()
+}
+
 test "disclosure tracks height, focus, open state and custom edge" {
   for dark in [false, true] {
     let open = signals::signal(false)
