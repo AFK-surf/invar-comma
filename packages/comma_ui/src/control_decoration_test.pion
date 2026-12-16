@@ -1,4 +1,5 @@
 import "comma_tokens"
+import "ui"
 import "view"
 
 // Compare the completed draw lists, including the border, gradient, inset and outer shadow layers.
@@ -9,6 +10,114 @@ fn decoration_frame(dark : Bool, decorate : (view::View) -> view::View) -> Strin
     })
   }, dark=dark)
   t.drawn_instances_text()
+}
+
+test "stage surfaces switch between panel elevation and fixed media contrast" {
+  for dark in [false, true] {
+    let palette = colors_at(dark)
+    for media in [false, true] {
+      for outside in [false, true] {
+        let actual = decoration_frame(dark, fn(node) {
+          stage_surface_decorate(node, fn() { media }, radius=9.0, clips=true, shadow_outside=outside)
+        })
+        let expected = decoration_frame(dark, fn(node) {
+          node.radius(.Is(9.0)).clips(.Is(true))
+          .ground(.Is(if media { 0x141518D9L } else { palette.bg_popup_secondary }))
+          .edge(.Is((0.5, if media { 0xFFFFFF24L } else { palette.border_primary })))
+          .shadow(.Is(if media { (6.0, 2.0, 0x00000033L) } else { elevation_shadow(Md, dark=dark) }))
+          .shadow_outside(.Is(outside))
+        })
+        debug_assert(actual == expected, "stage layers")
+        if !media {
+          debug_assert(actual == decoration_frame(dark, fn(node) {
+            host_surface_decorate(node, ground=fn() { palette.bg_popup_secondary }, radius=9.0, clips=true, shadow_outside=outside)
+          }), "panel uses host elevation")
+        }
+      }
+    }
+  }
+}
+
+test "card tile preserves existing bounds unless overridden" {
+  for custom in [false, true] {
+    let actual = decoration_frame(false, fn(node) {
+      let _ = node.radius(.Is(3.0)).max_width(.Is(Some(100.0)))
+      if custom { card_tile_decorate(node, radius=12.0, max_width=70.0) } else { card_tile_decorate(node) }
+    })
+    let expected = decoration_frame(false, fn(node) {
+      node.radius(.Is(if custom { 12.0 } else { 3.0 })).max_width(.Is(Some(if custom { 70.0 } else { 100.0 })))
+      .ground(.By(fn() { ui::tree_theme().color(.Card) })).edge(.By(fn() { (0.5, ui::tree_theme().color(.Line)) }))
+    })
+    debug_assert(actual == expected, "card tile geometry")
+  }
+}
+
+test "attachment pill lays out fixed icon boxes in a bounded row" {
+  for dark in [false, true] {
+    let palette = colors_at(dark)
+    let actual = decoration_frame(dark, fn(node) {
+      let _ = attachment_pill_decorate(node, max_width=80.0)
+      let _ = node.box(fn(icon) { let _ = attachment_pill_icon_box_decorate(icon) })
+      let _ = node.box(fn(icon) { let _ = attachment_pill_icon_box_decorate(icon, side=16.0) })
+      node
+    })
+    let expected = decoration_frame(dark, fn(node) {
+      let _ = node.row(.Is(true)).lines_up(.Is(Some(.Middle))).gap(.Is(6.0)).padding(.Is((8.0, 5.0, 8.0, 5.0)))
+      .max_width(.Is(Some(80.0))).radius(.Is(comma_tokens::radius_md)).ground(.Is(palette.bg_secondary)).edge(.Is((1.0, palette.border_primary)))
+      for side in [20.0, 16.0] {
+        let _ = node.box(fn(icon) {
+          let _ = icon.width(.Is(Some(side))).height(.Is(Some(side))).radius(.Is(comma_tokens::radius_xs)).ground(.Is(palette.bg_secondary_hover))
+        })
+      }
+      node
+    })
+    debug_assert(actual == expected, "attachment geometry and fills")
+  }
+}
+
+test "active tab pill only raises the active foreground tab" {
+  for dark in [false, true] {
+    let palette = colors_at(dark)
+    for front in [false, true] {
+      for active in [false, true] {
+        for fallback in [0L, palette.bg_secondary] {
+          for outside in [false, true] {
+            let actual = decoration_frame(dark, fn(node) {
+              active_tab_pill_decorate(node, fn() { front }, active=fn() { active }, fallback_ground=fn() { fallback }, shadow_outside=outside)
+            })
+            let expected = decoration_frame(dark, fn(node) {
+              let _ = node.radius(.Is(comma_tokens::radius_xs))
+              if front && active {
+                let _ = node.ground(.Is(palette.bg_popup_secondary)).edge(.Is((1.0, palette.border_primary))).shadow(.Is(elevation_shadow(Xs, dark=dark)))
+              } else if front { let _ = node.ground(.Is(fallback)) }
+              if outside { let _ = node.shadow_outside(.Is(true)) }
+              node
+            })
+            debug_assert(actual == expected, "tab layers")
+          }
+        }
+      }
+    }
+  }
+}
+
+test "send button interpolates hover before availability and respects palette overrides" {
+  for dark in [false, true] {
+    set_dark(Some(dark))
+    let palette = colors_at(dark)
+    for able in [0.0, 0.25, 1.0] {
+      debug_assert(send_button_ink(able) == mix(palette.text_white, able, palette.text_tertiary), "ink")
+      debug_assert(send_button_ink(able, active_ink=0xFF0000FFL, disabled_ink=0x00FF00FFL) == mix(0xFF0000FFL, able, 0x00FF00FFL), "custom ink")
+      for lit in [0.0, 0.5, 1.0] {
+        let enabled = mix(palette.bg_brand_solid_hover, lit, palette.bg_brand_solid)
+        debug_assert(send_button_ground(able, lit) == mix(enabled, able, palette.bg_quaternary), "ground")
+        debug_assert(send_button_ground(able, lit, disabled_bg=0L) == mix(enabled, able, 0L), "partial override")
+        let custom = send_button_ground(able, lit, primary=0xFF0000FFL, primary_hover=0x00FF00FFL, disabled_bg=0x0000FFFFL)
+        debug_assert(custom == mix(mix(0x00FF00FFL, lit, 0xFF0000FFL), able, 0x0000FFFFL), "custom ground")
+      }
+    }
+  }
+  set_dark(None)
 }
 
 test "field edge prioritizes contrast on hover and falls back through hover to the theme" {

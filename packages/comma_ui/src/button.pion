@@ -11,6 +11,20 @@ import "signals"
 import "ui"
 import "view"
 
+pub fn send_button_ground(able : Double, lit : Double, primary? : Int64, primary_hover? : Int64, disabled_bg? : Int64) -> Int64 {
+  let base = match primary { Some(value) => value, None => colors().bg_brand_solid }
+  let hover = match primary_hover { Some(value) => value, None => colors().bg_brand_solid_hover }
+  let off = match disabled_bg { Some(value) => value, None => colors().bg_quaternary }
+  let on = mix(hover, lit, base)
+  mix(on, able, off)
+}
+
+pub fn send_button_ink(able : Double, active_ink? : Int64, disabled_ink? : Int64) -> Int64 {
+  let active = match active_ink { Some(value) => value, None => colors().text_white }
+  let off = match disabled_ink { Some(value) => value, None => colors().text_tertiary }
+  mix(active, able, off)
+}
+
 ///|
 /// A button's hierarchy (types.ts ButtonHierarchy).
 #derive(Eq)

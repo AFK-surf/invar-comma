@@ -226,7 +226,23 @@ pub fn segmented_indicator_node(
   })
   // Trigger a frame whenever the active key changes so `sync` runs immediately even if no other reactive prop changed.
   track.reacts(active, fn(_k : String) -> Unit { hostapi::request_frame() }, at_start=false)
+  track.reacts(fn() { track.laid_size_told() }, fn(_size : Option[(Double, Double)]) {
+    ui::after_drawn_frame(fn() { if track.alive() { hostapi::request_frame() } })
+  }, at_start=false)
   SegmentedTrack::{ items, ready, indicator: ind }
+}
+
+pub fn segmented_track_decorate(v : view::View, radius~ : Double = comma_tokens::radius_lg, ground? : () -> Int64, dark? : Bool) -> view::View {
+  v.radius(.Is(radius)).ground(.By(fn() {
+    match ground {
+      Some(fill) => fill()
+      None => {
+        let night = match dark { Some(value) => value, None => is_dark() }
+        let palette = colors_at(night)
+        if night { palette.bg_secondary } else { palette.bg_quaternary }
+      }
+    }
+  }))
 }
 
 ///|
@@ -253,9 +269,8 @@ pub fn segmented_button_group_node(
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
       .gap(view::Live::Is(comma_tokens::space_xxs))
       .padding(view::Live::Is((comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs)))
-      .radius(view::Live::Is(comma_tokens::radius_lg))
       .shrink(view::Live::Is(0.0))
-      .ground(view::Live::By(fn() { let c = cs(); if dk() { c.bg_secondary } else { c.bg_quaternary } }))
+      let _ = segmented_track_decorate(g, dark?=match dark { Some(true) => Some(true), _ => None })
       let seg = segmented_indicator_node(
         g,
         fn() { chosen.get().to_string() },
