@@ -245,7 +245,8 @@ pub fn segmented_track_decorate(v : view::View, radius~ : Double = comma_tokens:
   }))
 }
 
-/// Build the indicator before the items. Register each item with the same key used by key_of.
+/// Build the indicator before the items. Register each item with the same key used by key_of. The track sits straight
+/// in `parent`, kept at its own width and centred across; `on_view` hands back the track view once it is built.
 pub fn segmented_control_node[T : Eq](
   parent : view::View,
   label : () -> String,
@@ -262,46 +263,32 @@ pub fn segmented_control_node[T : Eq](
   dark? : Bool,
   ancestor_scale~ : () -> (Double, Double) = fn() { (1.0, 1.0) },
   loc~ : String = "",
-  wrap~ : Bool = true,
-  shrink_zero~ : Bool = true,
-  align_middle~ : Bool = true,
   on_view? : (view::View) -> Unit,
   body : (view::View, headless::RadioGroup[T], SegmentedTrack) -> Unit,
 ) -> SegmentedTrack {
-  // (`wrap=false`: the radio group sits straight in `parent`, without the outer row box; `shrink_zero` and
-  // `align_middle` drop the track's own `shrink(0)` / `lines_up(Middle)` for callers that lay it out themselves;
-  // `on_view` hands back the track view once it is built.)
-  let tracks : Array[SegmentedTrack] = []
-  let build = fn(host : view::View) {
-    let _ = headless::radio_group(host, label, chosen, pick, made_for=loc, fn(g, rg) {
-      let _ = g.row(.Is(true)).gap(.Is(gap)).padding(.Is(padding))
-      if align_middle { let _ = g.lines_up(.Is(Some(.Middle))) }
-      if shrink_zero { let _ = g.shrink(.Is(0.0)) }
-      let _ = segmented_track_decorate(g, radius=track_radius, ground?=track_ground, dark?=dark)
-      let fill = indicator_ground.unwrap_or(fn() {
-        let night = match dark { Some(value) => value, None => is_dark() }
-        let c = colors_at(night)
-        if night { c.bg_quaternary } else { c.bg_primary }
-      })
-      let cast = indicator_shadow.unwrap_or(fn() {
-        let night = match dark { Some(value) => value, None => is_dark() }
-        if night { comma_tokens::shadow_dark_xs() } else { comma_tokens::shadow_xs() }
-      })
-      let seg = segmented_indicator_node(g, fn() { key_of(chosen()) }, indicator_radius, fill, shadow=cast, ancestor_scale~)
-      tracks.push(seg)
-      if on_view is Some(f) { f(g) }
-      body(g, rg, seg)
+  let track_ref : signals::Ref[Option[SegmentedTrack]] = signals::ref_new(None)
+  let group = headless::radio_group(parent, label, chosen, pick, made_for=loc, fn(g, rg) {
+    let _ = g.row(.Is(true)).gap(.Is(gap)).padding(.Is(padding)).lines_up(.Is(Some(.Middle))).shrink(.Is(0.0))
+    let _ = segmented_track_decorate(g, radius=track_radius, ground?=track_ground, dark?=dark)
+    let fill = indicator_ground.unwrap_or(fn() {
+      let night = match dark { Some(value) => value, None => is_dark() }
+      let c = colors_at(night)
+      if night { c.bg_quaternary } else { c.bg_primary }
     })
-  }
-  if wrap {
-    let _ = parent.box(made_for=loc, fn(outer) {
-      let _ = outer.row(.Is(true))
-      build(outer)
+    let cast = indicator_shadow.unwrap_or(fn() {
+      let night = match dark { Some(value) => value, None => is_dark() }
+      if night { comma_tokens::shadow_dark_xs() } else { comma_tokens::shadow_xs() }
     })
-  } else {
-    build(parent)
+    let seg = segmented_indicator_node(g, fn() { key_of(chosen()) }, indicator_radius, fill, shadow=cast, ancestor_scale~)
+    track_ref.v = Some(seg)
+    if on_view is Some(f) { f(g) }
+    body(g, rg, seg)
+  })
+  // (never index an empty build: a look that did not run leaves a track with nothing registered and no pill)
+  match track_ref.v {
+    Some(seg) => seg
+    None => SegmentedTrack::{ items: [], ready: signals::signal(false), indicator: group }
   }
-  tracks[0]
 }
 
 ///|
@@ -320,44 +307,81 @@ pub fn segmented_button_group_node(
   let cs = fn() { match dark { Some(true) => dark_colors(); _ => colors() } }
   let dk = fn() { match dark { Some(true) => true; _ => is_dark() } }
   let fill = fn() { let c = cs(); if dk() { c.bg_quaternary } else { c.bg_primary } }
-  segmented_control_node(parent, fn() { label }, fn() { chosen.get() }, fn(i : Int) { cause(fn() { chosen.set(i) }) },
-    fn(i : Int) { i.to_string() }, ancestor_scale~, dark?=match dark { Some(true) => Some(true), _ => None },
-    indicator_ground=fill, indicator_shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
-    fn(g, rg, seg) {
-      let mut i = 0
-      while i < labels.length() {
-        let at = i
-        let l = labels[at]
-        let btn = rg.item(g, fn() { at }, fn() { l }, fn(b : view::View, it : headless::RadioItem) -> Unit {
-          let on = fn() { it.chosen() }
-          let hand = eased_by(b, fn() { lit(b, fn() { true }) }, comma_tokens::ms_state_change, comma_tokens::ease_smooth_out)
-          let _ = b
-          .row(view::Live::Is(true))
-          .lines_up(view::Live::Is(Some(view::Along::Middle)))
-          .lies_along(view::Live::Is(view::Lies::Middle))
-          .min_height(view::Live::Is(Some(tw(7.0))))
-          .padding(view::Live::Is((tw(3.0), tw(1.0), tw(3.0), tw(1.0))))
-          .radius(view::Live::Is(comma_tokens::radius_md))
-          .cursor(view::Live::By(fn() { interactive_cursor() }))
-          .ground(view::Live::By(fn() {
-            if on() && !seg.is_ready() {
-              fill()
-            } else {
-              0L
-            }
-          }))
-          let _ = b.box(fn(w : view::View) -> Unit {
-            let _ = w
-            .words(view::Live::Is(l), look=words_in(comma_tokens::type_small, weight=comma_tokens::weight_medium, max_lines=1))
-            .ink(view::Live::By(fn() {
-              let c = cs()
-              if on() { c.text_primary } else { mix(c.text_tertiary, hand.shown(b), c.text_primary) }
+  let made : signals::Ref[Option[SegmentedTrack]] = signals::ref_new(None)
+  // (a row box of its own round the track, as ButtonGroup's wrapper)
+  let outer = parent.box(fn(outer) {
+    let _ = outer.row(.Is(true))
+    made.v = Some(segmented_control_node(outer, fn() { label }, fn() { chosen.get() }, fn(i : Int) { cause(fn() { chosen.set(i) }) },
+      fn(i : Int) { i.to_string() }, ancestor_scale~, dark?=match dark { Some(true) => Some(true), _ => None },
+      indicator_ground=fill, indicator_shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
+      fn(g, rg, seg) {
+        let mut i = 0
+        while i < labels.length() {
+          let at = i
+          let l = labels[at]
+          let btn = rg.item(g, fn() { at }, fn() { l }, fn(b : view::View, it : headless::RadioItem) -> Unit {
+            let on = fn() { it.chosen() }
+            let hand = eased_by(b, fn() { lit(b, fn() { true }) }, comma_tokens::ms_state_change, comma_tokens::ease_smooth_out)
+            let _ = b
+            .row(view::Live::Is(true))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .lies_along(view::Live::Is(view::Lies::Middle))
+            .min_height(view::Live::Is(Some(tw(7.0))))
+            .padding(view::Live::Is((tw(3.0), tw(1.0), tw(3.0), tw(1.0))))
+            .radius(view::Live::Is(comma_tokens::radius_md))
+            .cursor(view::Live::By(fn() { interactive_cursor() }))
+            .ground(view::Live::By(fn() {
+              if on() && !seg.is_ready() {
+                fill()
+              } else {
+                0L
+              }
             }))
+            let _ = b.box(fn(w : view::View) -> Unit {
+              let _ = w
+              .words(view::Live::Is(l), look=words_in(comma_tokens::type_small, weight=comma_tokens::weight_medium, max_lines=1))
+              .ink(view::Live::By(fn() {
+                let c = cs()
+                if on() { c.text_primary } else { mix(c.text_tertiary, hand.shown(b), c.text_primary) }
+              }))
+            })
+            ring_node(b, ink=focus_ink_gray())
           })
-          ring_node(b, ink=focus_ink_gray())
-        })
-        seg.register(at.to_string(), btn)
-        i += 1
-      }
+          seg.register(at.to_string(), btn)
+          i += 1
+        }
+    }))
+  })
+  match made.v {
+    Some(seg) => seg
+    None => SegmentedTrack::{ items: [], ready: signals::signal(false), indicator: outer }
+  }
+}
+
+/// Toggles side by side on a segmented track: each item made by `body` with the group (`ToggleGroup::item`), on while
+/// `is_on` says so of its key, `turn` told the other; `kind` Single lets one be on at once. Faded while `disabled`.
+pub fn toggle_group_node[K](
+  parent : view::View,
+  label : () -> String,
+  is_on : (K) -> Bool,
+  turn : (K, Bool) -> Unit,
+  kind~ : headless::ToggleGroupKind = headless::ToggleGroupKind::Multiple,
+  disabled~ : () -> Bool = fn() { false },
+  radius~ : Double = comma_tokens::radius_lg,
+  padding~ : (Double, Double, Double, Double) = (comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs),
+  gap~ : Double = comma_tokens::space_xxs,
+  loc~ : String = "",
+  body : (view::View, headless::ToggleGroup[K]) -> Unit,
+) -> view::View {
+  headless::toggle_group(parent, label, is_on, turn, kind=kind, disabled=disabled, made_for=loc, fn(g, tg) {
+    let _ = g
+    .row(.Is(true))
+    .lines_up(.Is(Some(.Middle)))
+    .shrink(.Is(0.0))
+    .gap(.Is(gap))
+    .padding(.Is(padding))
+    .alpha(.By(fn() { if disabled() { 0.6 } else { 1.0 } }))
+    let _ = segmented_track_decorate(g, radius~)
+    body(g, tg)
   })
 }

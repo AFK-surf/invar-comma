@@ -160,7 +160,8 @@ test "notice outline reacts to expansion and failure while attachment icons rema
       let content = fn(v : view::View) {
         let _ = v.box(fn(mark) { let _ = mark.width(.Is(Some(40.0))).height(.Is(Some(12.0))) })
       }
-      nodes.push(notice_pill_node(p, fn() { open.get() }, failed=fn() { failed.get() }, content))
+      nodes.push(notice_pill_node(p, fn() { "Notice" }, fn() { open.get() }, fn(_v) { open.set(!open.get()) }, failed=fn() { failed.get() },
+        fn(v, _b) { content(v) }))
       nodes.push(attachment_pill_node(p, icon=fn(_slot) { () }, content))
       nodes.push(attachment_pill_node(p, content))
     }, dark~)
@@ -173,8 +174,10 @@ test "notice outline reacts to expansion and failure while attachment icons rema
       debug_assert(drawn_in(t, nodes[0].rect(), fn(d) { d.ground == c.bg_secondary && d.edge == edge }) is Some(_), "notice edge")
     }
     check((0.0, 0L))
-    open.set(true)
+    debug_assert(t.get(.Button, label="Notice").expanded == Some(false), "collapsed")
+    t.click(.Button, label="Notice")
     t.run_shown(100.0)
+    debug_assert(open.get() && t.get(.Button, label="Notice").expanded == Some(true), "pressed open, read out expanded")
     check((1.0, c.border_primary))
     failed.set(true)
     t.run_shown(100.0)
@@ -186,50 +189,50 @@ test "notice outline reacts to expansion and failure while attachment icons rema
   }
 }
 
-test "segmented control hooks: unwrapped track sits in its parent and hands its view back" {
+test "segmented control track sits straight in its parent while the button group keeps a row of its own" {
   for dark in [false, true] {
     let chosen = signals::signal("left")
+    let index = signals::signal(0)
     let hosts : Array[view::View] = []
-    let wrapped : Array[view::View] = []
-    let bare : Array[view::View] = []
+    let views : Array[view::View] = []
     let tracks : Array[SegmentedTrack] = []
-    let items = fn(g : view::View, rg : headless::RadioGroup[String], track : SegmentedTrack, tag : String) {
-      for value in ["left", "right"] {
-        let key = value
-        let item = rg.item(g, fn() { key }, fn() { tag + key }, fn(v, _it) {
-          let _ = v.width(.Is(Some(64.0))).height(.Is(Some(30.0)))
-        })
-        track.register("slot-" + key, item)
-      }
-    }
     let t = case(fn(p) {
       let _ = p.box(fn(host) {
         hosts.push(host)
         tracks.push(segmented_control_node(host, fn() { "Plain" }, fn() { chosen.get() }, fn(key : String) { chosen.set(key) },
-          fn(key : String) { "slot-" + key }, on_view=fn(g) { wrapped.push(g) }, fn(g, rg, track) { items(g, rg, track, "a-") }))
+          fn(key : String) { "slot-" + key }, on_view=fn(g) { views.push(g) }, fn(g, rg, track) {
+            for value in ["left", "right"] {
+              let key = value
+              let item = rg.item(g, fn() { key }, fn() { "a-" + key }, fn(v, _it) {
+                let _ = v.width(.Is(Some(64.0))).height(.Is(Some(30.0)))
+              })
+              track.register("slot-" + key, item)
+            }
+        }))
       })
       let _ = p.box(fn(host) {
         hosts.push(host)
-        tracks.push(segmented_control_node(host, fn() { "Bare" }, fn() { chosen.get() }, fn(key : String) { chosen.set(key) },
-          fn(key : String) { "slot-" + key }, wrap=false, shrink_zero=false, align_middle=false, on_view=fn(g) { bare.push(g) },
-          fn(g, rg, track) { items(g, rg, track, "b-") }))
+        tracks.push(segmented_button_group_node(host, ["First", "Last"], index, label="Order"))
       })
     }, dark~)
     t.run_for(100.0)
-    debug_assert(wrapped.length() == 1 && bare.length() == 1, "on_view called once per track")
+    debug_assert(views.length() == 1, "on_view called once")
     let parent_of = fn(v : view::View) { match v.parent() { Some(up) => Some(up.id()); None => None } }
-    debug_assert(parent_of(bare[0]) == Some(hosts[1].id()) && hosts[1].kids().length() == 1, "no outer box without wrap")
-    debug_assert(parent_of(wrapped[0]) != Some(hosts[0].id()), "default keeps the outer box")
+    debug_assert(parent_of(views[0]) == Some(hosts[0].id()) && hosts[0].kids().length() == 1, "no outer box")
+    let track_view = views[0]
+    debug_assert(laid(track_view).row && laid(track_view).shrink == 0.0, "a row kept at its width")
+    let group_box = hosts[1].kids()[0]
+    debug_assert(laid(group_box).row && group_box.kids().length() == 1, "the group's own row box")
     let c = colors_at(dark)
     for track in tracks {
       debug_assert(track.is_ready(), "indicator mounted")
       debug_assert(chrome_ground(t, track.indicator_view().rect()) == (if dark { c.bg_quaternary } else { c.bg_primary }), "indicator palette")
     }
-    t.click(.Radio, label="b-right")
+    t.click(.Radio, label="a-right")
     t.run_for(320.0)
-    let pill = tracks[1].indicator_view().rect()
-    let target = rect_of(t, .Radio, "b-right")
-    debug_assert(chosen.get() == "right" && near(pill.0, target.0, by=1.0) && near(pill.2, target.2, by=1.0), "unwrapped indicator follows")
+    let pill = tracks[0].indicator_view().rect()
+    let target = rect_of(t, .Radio, "a-right")
+    debug_assert(chosen.get() == "right" && near(pill.0, target.0, by=1.0) && near(pill.2, target.2, by=1.0), "indicator follows")
     t.dispose()
   }
 }
@@ -256,42 +259,44 @@ test "tooltip and hover card surfaces take a fixed padding and an elevation leve
   }
 }
 
-test "field frame hooks: stacked content, live radius and caller-owned fade" {
+test "field frame owns its disabled fade, row and live radius" {
   for dark in [false, true] {
     let c = colors_at(dark)
     let corner = signals::signal(6.0)
+    let off = signals::signal(true)
     let nodes : Array[view::View] = []
     let t = case(fn(p) {
-      nodes.push(input_frame_node(p, fn() { false }, disabled=fn() { true }, row=false, radius_by=fn() { corner.get() },
-        manage_alpha=false, points_disabled=false, active=fn() { false }, cursor_by=fn() { Some(view::Cursor::Arrow) }, fn(f) {
+      nodes.push(input_frame_node(p, fn() { false }, disabled=fn() { off.get() }, multiline=true, radius_by=fn() { corner.get() },
+        active=fn() { false }, fn(f) {
           let _ = f.width(.Is(Some(120.0)))
-          for _ in 0..<2 { let _ = f.box(fn(line) { let _ = line.width(.Is(Some(40.0))).height(.Is(Some(12.0))) }) }
+          let _ = f.box(fn(line) { let _ = line.width(.Is(Some(40.0))).height(.Is(Some(12.0))) })
+          let _ = f.box(fn(line) { let _ = line.width(.Is(Some(40.0))).height(.Is(Some(30.0))) })
       }))
     }, dark~)
     t.run_shown(50.0)
     let kids = nodes[0].kids()
-    debug_assert(kids[1].rect().1 >= kids[0].rect().1 + 12.0 && kids[1].rect().0 == kids[0].rect().0, "stacked, not in a row")
+    debug_assert(kids[1].rect().0 >= kids[0].rect().0 + 40.0 && kids[1].rect().1 == kids[0].rect().1, "a row, its content at the top")
     let frame = nodes[0].rect()
-    debug_assert(drawn_in(t, frame, fn(d) { d.ground == c.bg_disabled && d.radius == 6.0 && near(d.alpha, 1.0, by=0.01) && d.shadow.0 == 0.0 }) is Some(_), "no managed fade, inactive shadow")
+    debug_assert(drawn_in(t, frame, fn(d) { d.ground == c.bg_disabled && d.radius == 6.0 && near(d.alpha, 0.6, by=0.01) && d.shadow.0 == 0.0 }) is Some(_), "managed fade, inactive shadow")
     corner.set(10.0)
+    off.set(false)
     t.run_shown(50.0)
-    debug_assert(drawn_in(t, frame, fn(d) { d.ground == c.bg_disabled && d.radius == 10.0 }) is Some(_), "live radius")
+    debug_assert(drawn_in(t, frame, fn(d) { d.ground == c.bg_primary && d.radius == 10.0 && near(d.alpha, 1.0, by=0.01) }) is Some(_), "live radius")
     t.dispose()
   }
 }
 
-test "icon and send button hooks: live radius, custom palette and no focus ring" {
+test "icon and send buttons: live radius, custom palette and no focus ring" {
   for dark in [false, true] {
     let corner = signals::signal(4.0)
     let off = signals::signal(false)
     let views : Array[view::View] = []
     let t = case(fn(p) {
       views.push(icon_button_control_node(p, fn() { "Icon" }, fn(_v) { () }, width=40.0, radius_live=.By(fn() { corner.get() }),
-        ground=fn() { 0x112233ffL }, lines_up_middle=true, center=false, padded=false, fn(_v, _b) { () }))
+        ground=fn() { 0x112233ffL }, fn(_v, _b) { () }))
       views.push(send_button_node(p, fn() { "Send" }, fn(_v) { () }, width=36.0, disabled=fn() { off.get() },
         primary=fn() { 0x204060ffL }, primary_hover=fn() { 0x305070ffL }, disabled_bg=fn() { 0x404040ffL },
-        active_ink=fn() { 0xf0f0f0ffL }, disabled_ink=fn() { 0x808080ffL }, duration_ms=0.0, focus_ring=false, row=true,
-        min_width_fit=true, fn(v, _b, ink) {
+        active_ink=fn() { 0xf0f0f0ffL }, disabled_ink=fn() { 0x808080ffL }, duration_ms=0.0, focus_ring=false, fn(v, _b, ink) {
           let _ = v.box(fn(mark) { let _ = mark.width(.Is(Some(10.0))).height(.Is(Some(10.0))).ground(.By(ink)).points(.Is(false)) })
       }))
     }, dark~)
@@ -302,6 +307,7 @@ test "icon and send button hooks: live radius, custom palette and no focus ring"
     corner.set(12.0)
     t.run_shown(50.0)
     debug_assert(drawn_in(t, icon, fn(d) { d.ground == 0x112233ffL && d.radius == 12.0 }) is Some(_), "radius_live follows")
+    debug_assert(laid(views[1]).row && laid(views[1]).min_w == 36.0, "send: a row never narrower than its width")
     debug_assert(chrome_ground(t, send) == 0x204060ffL, "custom primary")
     debug_assert(drawn_in(t, send, fn(d) { d.w == 10.0 && d.ground == 0xf0f0f0ffL }) is Some(_), "custom active ink")
     off.set(true)
@@ -327,79 +333,33 @@ fn laid(v : view::View) -> view::LaidFacts {
   }
 }
 
-test "field frame and icon button leave their default layout to the caller when asked" {
+test "field frame and icon button always lay out as a row that may narrow or keeps its size" {
   for dark in [false, true] {
     let nodes : Array[view::View] = []
     let t = case(fn(p) {
-      for keep in [true, false] {
-        nodes.push(input_frame_node(p, fn() { false }, min_width_zero=keep, fn(_f) { () }))
-        nodes.push(icon_button_control_node(p, fn() { if keep { "Kept" } else { "Bare" } }, fn(_v) { () }, shell_row=keep, fn(_v, _b) { () }))
-      }
+      nodes.push(input_frame_node(p, fn() { false }, fn(_f) { () }))
+      nodes.push(icon_button_control_node(p, fn() { "Kept" }, fn(_v) { () }, fn(_v, _b) { () }))
     }, dark~)
     t.run_shown(50.0)
-    debug_assert(laid(nodes[0]).min_w == 0.0, "default minimum width zero")
-    debug_assert(laid(nodes[2]).min_w.is_nan(), "min_width_zero=false says no minimum width")
-    debug_assert(laid(nodes[1]).row && !laid(nodes[3]).row, "shell_row=false leaves the row unsaid")
+    debug_assert(laid(nodes[0]).row && laid(nodes[0]).min_w == 0.0, "field: a row with no minimum width")
+    debug_assert(laid(nodes[1]).row && laid(nodes[1]).shrink == 0.0, "icon button: a row kept at its size")
     t.dispose()
   }
 }
 
-test "field frame exact hooks: edge override and setup ahead of the paint" {
+test "icon button centres its content in a row" {
   for dark in [false, true] {
-    let c = colors_at(dark)
-    let hot = signals::signal(true)
-    let order : Array[String] = []
-    let set_up : Array[view::View] = []
-    let nodes : Array[view::View] = []
-    let t = case(fn(p) {
-      nodes.push(input_frame_node(p, fn() { false }, flat=true, edge_override=fn() { if hot.get() { Some((2.0, 0x336699ffL)) } else { None } },
-        before_decorate=fn(f) {
-          order.push("setup")
-          set_up.push(f)
-          let _ = f.ground(.Is(0x123456ffL))
-          let _ = f.box(fn(editor) { let _ = editor.width(.Is(Some(30.0))).height(.Is(Some(12.0))) })
-        }, fn(f) {
-          order.push("body")
-          let _ = f.width(.Is(Some(120.0))).height(.Is(Some(32.0)))
-      }))
-      nodes.push(input_frame_node(p, fn() { false }, edge_override=fn() { if hot.get() { Some((2.0, 0x336699ffL)) } else { None } },
-        min_width_zero=false, fn(f) { let _ = f.width(.Is(Some(120.0))).height(.Is(Some(36.0))) }))
-    }, dark~)
-    t.run_shown(50.0)
-    debug_assert(order.length() == 2 && order[0] == "setup" && order[1] == "body", "setup before body, once")
-    debug_assert(set_up[0].id() == nodes[0].id(), "setup gets the frame")
-    let kids = nodes[0].kids()
-    debug_assert(kids.length() == 2 && kids[0].rect().2 == 30.0, "editor mounted ahead of the flat rule")
-    debug_assert(drawn_in(t, nodes[0].rect(), fn(d) { d.ground == 0x123456ffL }) is None, "paint applied after setup")
-    debug_assert(drawn_in(t, nodes[1].rect(), fn(d) { d.edge == (2.0, 0x336699ffL) && d.h == 36.0 }) is Some(_), "edge override")
-    hot.set(false)
-    t.run_shown(100.0)
-    debug_assert(drawn_in(t, nodes[1].rect(), fn(d) { d.edge == (1.0, c.border_primary) && d.h == 36.0 }) is Some(_), "default edge back")
-    t.dispose()
-  }
-}
-
-test "icon button exact hooks: caller-owned row and a radius made from its view" {
-  for dark in [false, true] {
-    let made : Array[view::View] = []
     let views : Array[view::View] = []
     let t = case(fn(p) {
-      views.push(icon_button_control_node(p, fn() { "Stack" }, fn(_v) { () }, width=40.0, height=60.0, shell_row=false,
-        radius_live=.Is(3.0), radius_for=fn(v) { made.push(v); .By(fn() { 9.0 }) }, ground=fn() { 0x112233ffL }, center=false,
-        padded=false, fn(v, _b) {
-          for _ in 0..<2 { let _ = v.box(fn(dot) { let _ = dot.width(.Is(Some(10.0))).height(.Is(Some(10.0))).points(.Is(false)) }) }
-      }))
-      views.push(icon_button_control_node(p, fn() { "Row" }, fn(_v) { () }, width=40.0, center=false, padded=false, fn(v, _b) {
+      views.push(icon_button_control_node(p, fn() { "Row" }, fn(_v) { () }, width=40.0, height=30.0, padding=(2.0, 0.0, 2.0, 0.0), fn(v, _b) {
         for _ in 0..<2 { let _ = v.box(fn(dot) { let _ = dot.width(.Is(Some(10.0))).height(.Is(Some(10.0))).points(.Is(false)) }) }
       }))
     }, dark~)
     t.run_shown(50.0)
-    debug_assert(made.length() == 1 && made[0].id() == views[0].id(), "radius_for gets the button")
-    debug_assert(drawn_in(t, rect_of(t, .Button, "Stack"), fn(d) { d.ground == 0x112233ffL && d.radius == 9.0 }) is Some(_), "radius_for wins")
-    let stacked = views[0].kids()
-    debug_assert(stacked[1].rect().1 >= stacked[0].rect().1 + 10.0 && stacked[1].rect().0 == stacked[0].rect().0, "no shell row")
-    let rowed = views[1].kids()
-    debug_assert(rowed[1].rect().0 >= rowed[0].rect().0 + 10.0 && rowed[1].rect().1 == rowed[0].rect().1, "default shell row")
+    let r = views[0].rect()
+    let rowed = views[0].kids()
+    debug_assert(rowed[1].rect().0 == rowed[0].rect().0 + 10.0 && rowed[1].rect().1 == rowed[0].rect().1, "in a row")
+    debug_assert(near(rowed[0].rect().0 - r.0, 10.0, by=0.01) && near(rowed[0].rect().1 - r.1, 10.0, by=0.01), "centred both ways")
     t.dispose()
   }
 }
@@ -422,29 +382,27 @@ test "attachment pill runs its setup ahead of the icon slot" {
   }
 }
 
-test "send button exact hooks: node ways with an ease and a caller's lit state" {
+test "send button eases its states on Comma's own transition" {
   for dark in [false, true] {
     let off = signals::signal(false)
-    let hot = signals::signal(true)
     let t = case(fn(p) {
       let _ = send_button_node(p, fn() { "Send" }, fn(_v) { () }, width=36.0, disabled=fn() { off.get() },
         primary=fn() { 0x204060ffL }, primary_hover=fn() { 0x305070ffL }, disabled_bg=fn() { 0x404040ffL },
-        active_ink=fn() { 0xf0f0f0ffL }, disabled_ink=fn() { 0x808080ffL }, duration_ms=120.0, way_ease=.Out,
-        lit_by=fn(_v, _b) { hot.get() }, focus_ring=false, fn(v, _b, ink) {
-          let _ = v.box(fn(mark) { let _ = mark.width(.Is(Some(10.0))).height(.Is(Some(10.0))).ground(.By(ink)).points(.Is(false)) })
-      })
+        duration_ms=120.0, focus_ring=false, fn(_v, _b, _ink) { () })
     }, dark~)
-    t.run_shown(300.0)
+    t.run_shown(50.0)
     let send = rect_of(t, .Button, "Send")
-    debug_assert(chrome_ground(t, send) == 0x305070ffL, "lit from the start")
-    debug_assert(drawn_in(t, send, fn(d) { d.w == 10.0 && d.ground == 0xf0f0f0ffL }) is Some(_), "able ink")
-    hot.set(false)
+    debug_assert(chrome_ground(t, send) == 0x204060ffL, "at rest")
+    t.move_to(send.0 + 8.0, send.1 + 8.0)
+    t.run_shown(40.0)
+    let mid = chrome_ground(t, send)
+    debug_assert(mid != 0x204060ffL && mid != 0x305070ffL, "eases, never jumps")
     t.run_shown(300.0)
-    debug_assert(chrome_ground(t, send) == 0x204060ffL, "unlit eases back")
+    debug_assert(chrome_ground(t, send) == 0x305070ffL, "lit under the hand")
+    t.move_to(send.0 + 200.0, send.1 + 200.0)
     off.set(true)
     t.run_shown(300.0)
     debug_assert(chrome_ground(t, send) == 0x404040ffL, "disabled ground")
-    debug_assert(drawn_in(t, send, fn(d) { d.w == 10.0 && d.ground == 0x808080ffL }) is Some(_), "disabled ink")
     t.dispose()
   }
 }
