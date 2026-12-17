@@ -1,0 +1,197 @@
+// Theme Studio as a person uses it: the presets it is on ringed, a swatch drawn in its theme, the pad dragged (a
+// preview, then one change as it is let go), its indicators stepped from the keys, Reset and Back; and the pure
+// functions under them.
+
+import "comma_tokens"
+import "signals"
+import "ui"
+import "view"
+
+test "theme studio: a preset matches within a degree of its hue, round the circle" {
+  let st = theme_studio_default()
+  debug_assert(theme_studio_presets().length() == 7, "seven presets")
+  debug_assert(theme_studio_swatch_matches(ThemeStudio::{ ..st, hue: 263.0 }, 263.0), "on it")
+  debug_assert(theme_studio_swatch_matches(ThemeStudio::{ ..st, hue: 262.0 }, 263.0), "a degree off")
+  debug_assert(!theme_studio_swatch_matches(ThemeStudio::{ ..st, hue: 261.5 }, 263.0), "more than a degree off")
+  debug_assert(theme_studio_swatch_matches(ThemeStudio::{ ..st, hue: 359.5 }, 0.0) && theme_studio_swatch_matches(ThemeStudio::{ ..st, hue: 360.0 }, 0.0), "round the circle")
+  debug_assert(!theme_studio_swatch_matches(st, 263.0), "the default sample is on none")
+  debug_assert(studio_preset_at(ThemeStudio::{ ..st, hue: 145.4 }) == 5 && studio_preset_at(st) == -1, "which preset")
+  debug_assert(theme_studio_default(dark=true).scheme == ThemeScheme::Dark && theme_studio_default(dark=false).scheme == ThemeScheme::Light && st.scheme == ThemeScheme::System, "default schemes")
+  debug_assert(theme_studio_is_dark(st, true) && !theme_studio_is_dark(st, false) && theme_studio_is_dark(theme_studio_default(dark=true), false), "dark")
+  let t = theme_studio_theme(st)
+  debug_assert(t.h == comma_tokens::default_theme.h && t.c == comma_tokens::default_theme.c && t.l == comma_tokens::default_theme.l, "its theme")
+  for s in [ThemeScheme::System, ThemeScheme::Light, ThemeScheme::Dark] {
+    debug_assert(theme_scheme_of(s.id()) == s, "scheme id")
+  }
+}
+
+test "theme studio: each plane keeps the third axis, a press takes the indicator under it, keys clamp at their ends" {
+  let st = ThemeStudio::{ scheme: ThemeScheme::System, hue: 90.0, lightness: 0.5, chroma: 0.04 }
+  for ch in [ThemeChannel::Hue, ThemeChannel::Lightness, ThemeChannel::Chroma] {
+    let (x, y) = theme_channel_center(ch, st, 300.0, 256.0)
+    debug_assert(theme_nearest_channel(x, y, st, 300.0, 256.0) == ch, "the channel under the press")
+    let at = theme_sample_from_plane(ch, x / 300.0, y / 256.0, st)
+    debug_assert((at.hue - st.hue).abs() + (at.chroma - st.chroma).abs() + (at.lightness - st.lightness).abs() < 0.000001, "a plane's round trip")
+    let lo = theme_channel_key(ch, ui::key_code_home, st).unwrap_or(st)
+    let hi = theme_channel_key(ch, ui::key_code_end, st).unwrap_or(st)
+    debug_assert(lo != hi && theme_channel_key(ch, ui::key_code_left, lo) == Some(lo) && theme_channel_key(ch, ui::key_code_up, hi) == Some(hi), "a slider's ends")
+    debug_assert(theme_channel_key(ch, ui::key_code_enter, st) is None, "no other key")
+  }
+  debug_assert(theme_channel_key(ThemeChannel::Hue, ui::key_code_right, ThemeStudio::{ ..st, hue: 90.4 }).unwrap_or(st).hue == 91.0, "a degree of hue")
+  debug_assert(theme_channel_range(ThemeChannel::Lightness, st) == (50.0, 36.0, 64.0), "lightness in percents")
+}
+
+test "theme swatch: its theme's ground and edge, its sample's dot, Aa readable" {
+  for dark in [false, true] {
+    let sample = comma_tokens::Theme::{ h: 145.0, c: 0.1, l: 0.5 }
+    let t = case(fn(p : view::View) {
+      let _ = theme_swatch_node(p, fn() { (dark, sample, 0.67) }).says(view::Live::Is(Some(view::said(view::Role::Group, label="Swatch"))))
+    })
+    let cs = comma_tokens::colors_for(dark, sample)
+    let r = rect_of(t, view::Role::Group, "Swatch")
+    let mut ground = false
+    let mut aa = false
+    for d in t.drawn() {
+      if (d.x - r.0).abs() < 0.5 && (d.w - r.2).abs() < 0.5 && d.ground == cs.bg_primary && d.edge.1 == cs.border_primary {
+        ground = true
+      }
+      if d.words == "Aa" {
+        aa = ui::contrast_ratio(cs.bg_primary, d.ink) >= 4.5
+      }
+    }
+    debug_assert(ground && aa, "dark=\{dark}: ground \{ground}, Aa readable \{aa}")
+    t.dispose()
+  }
+  set_dark(None)
+}
+
+// (a studio over a signal of its sample, as an app keeps it; the previews it was given, and how many changes)
+fn studio_case(st : signals::Signal[ThemeStudio], previews : signals::Ref[Array[Option[ThemeStudio]]], commits : signals::Ref[Int], backs : signals::Ref[Int], dark~ : Bool = false) -> ui::Tester {
+  let t = case(fn(p : view::View) {
+    let _ = theme_studio_node(p, fn() { st.get() }, fn(v) { previews.v.push(v) }, fn(v) {
+      st.set(v)
+      commits.v = commits.v + 1
+    }, back=fn() { backs.v = backs.v + 1 }, width=fn() { 320.0 })
+  }, dark~, w=420.0, h=700.0)
+  t.run_shown(600.0)
+  t
+}
+
+// (the ring round a preset's chip: its width and ink, where one is drawn)
+fn preset_ring(t : ui::Tester, label : String) -> (Double, Int64) {
+  let (x, y, w, h) = rect_of(t, view::Role::Button, label)
+  let mut ring = (0.0, 0L)
+  for d in t.drawn() {
+    if d.x >= x - 0.5 && d.y >= y - 0.5 && d.x + d.w <= x + w + 0.5 && d.y + d.h <= y + h + 0.5 && d.ring.0 > 0.0 {
+      ring = (d.ring.0, d.ring.2)
+    }
+  }
+  ring
+}
+
+test "theme studio: a preset's press makes it the sample, its swatch ringed; another, that one alone" {
+  for dark in [false, true] {
+    let st = signals::signal(theme_studio_default())
+    let previews : signals::Ref[Array[Option[ThemeStudio]]] = signals::ref_new([])
+    let commits = signals::ref_new(0)
+    let t = studio_case(st, previews, commits, signals::ref_new(0), dark~)
+    debug_assert(t.all(view::Role::Slider).length() == 3, "dark=\{dark}: three sliders")
+    for hue in theme_studio_presets() {
+      debug_assert(preset_ring(t, "Hue " + hue.to_int().to_string()).0 == 0.0, "dark=\{dark}: none ringed at first")
+    }
+    for hue in [263.0, 48.0] {
+      let label = "Hue " + hue.to_int().to_string()
+      t.click(view::Role::Button, label~)
+      t.run_shown(400.0)
+      debug_assert(st.get().hue == hue && st.get().chroma == theme_studio_preset_chroma, "dark=\{dark}: \{label} the sample")
+      debug_assert(preset_ring(t, label) == (2.0, colors().border_brand), "dark=\{dark}: \{label} ringed")
+      debug_assert(t.get(view::Role::Button, label~).pressed is Some(true), "dark=\{dark}: \{label} said pressed")
+      for other in theme_studio_presets() {
+        if other != hue {
+          debug_assert(preset_ring(t, "Hue " + other.to_int().to_string()).0 == 0.0, "dark=\{dark}: \{other} not ringed")
+        }
+      }
+    }
+    // (a hue a little off the preset is still on it)
+    st.set(ThemeStudio::{ ..st.get(), hue: 48.6 })
+    t.run_shown(200.0)
+    debug_assert(preset_ring(t, "Hue 48").0 == 2.0, "dark=\{dark}: within a degree")
+    debug_assert(previews.v.is_empty() && commits.v == 2, "dark=\{dark}: presses commit, no previews")
+    t.dispose()
+  }
+  set_dark(None)
+}
+
+test "theme studio: a drag on the pad previews, one change as it is let go; the keys step the focused indicator" {
+  let st = signals::signal(theme_studio_default())
+  let previews : signals::Ref[Array[Option[ThemeStudio]]] = signals::ref_new([])
+  let commits = signals::ref_new(0)
+  let t = studio_case(st, previews, commits, signals::ref_new(0))
+  let (x, y, w, h) = rect_of(t, view::Role::Group, "Color pad")
+  debug_assert(h == comma_tokens::space_10xl * 2.0 && w == 320.0 - comma_tokens::space_md * 2.0, "the pad: \{w}×\{h}")
+  let before = st.get()
+  // (the hue indicator, where it is drawn)
+  let (hx, hy) = studio_center(ThemeChannel::Hue, before, w, studio_plane_h)
+  t.press_at(x + hx, y + hy)
+  t.move_to(x + w * 0.75, y + studio_plane_h * 0.3)
+  t.frame(ms=16.0)
+  debug_assert(commits.v == 0 && previews.v.length() >= 1, "dragging only previews")
+  match previews.v[previews.v.length() - 1] {
+    Some(p) => debug_assert((p.hue - 270.0).abs() < 0.5 && p.lightness == before.lightness, "the hue plane: \{p.hue}")
+    None => abort("a preview")
+  }
+  t.release(x + w * 0.75, y + studio_plane_h * 0.3)
+  t.run_shown(400.0)
+  debug_assert(commits.v == 1 && previews.v[previews.v.length() - 1] is None, "let go: one change, the preview ended")
+  debug_assert((st.get().hue - 270.0).abs() < 0.5 && st.get().lightness == before.lightness, "the hue made the sample")
+  // (the press gave the hue indicator the keys: → a degree, End its end)
+  t.key(ui::key_code_right)
+  t.run_shown(100.0)
+  debug_assert(st.get().hue == 271.0, "→ a degree: \{st.get().hue}")
+  t.key(ui::key_code_end)
+  t.run_shown(100.0)
+  debug_assert(st.get().hue == 360.0, "End: \{st.get().hue}")
+  debug_assert(t.get(view::Role::Slider, label="Hue").value == "360°", "its slider says it")
+  t.dispose()
+}
+
+test "theme studio: Reset brings back the default sample in the same scheme; the scheme switch; Back" {
+  let st = signals::signal(ThemeStudio::{ scheme: ThemeScheme::Dark, hue: 22.0, chroma: 0.1, lightness: 0.4 })
+  let commits = signals::ref_new(0)
+  let backs = signals::ref_new(0)
+  let t = studio_case(st, signals::ref_new([]), commits, backs)
+  t.click(view::Role::Button, label="Reset")
+  t.run_shown(400.0)
+  let d = theme_studio_default()
+  debug_assert(st.get() == ThemeStudio::{ ..d, scheme: ThemeScheme::Dark }, "reset, the scheme kept")
+  debug_assert(t.get(view::Role::Button, label="Reset").disabled, "nothing more to reset")
+  for opt in [("Light", ThemeScheme::Light), ("Auto", ThemeScheme::System), ("Dark", ThemeScheme::Dark)] {
+    t.click(view::Role::Button, label=opt.0)
+    t.run_shown(400.0)
+    debug_assert(st.get().scheme == opt.1 && t.get(view::Role::Button, label=opt.0).pressed is Some(true), opt.0)
+  }
+  t.click(view::Role::Button, label="Back")
+  t.run_shown(100.0)
+  debug_assert(backs.v == 1, "Back")
+  t.dispose()
+}
+
+test "theme studio: a mouse's press never scales its buttons; its words are the caller's" {
+  let st = signals::signal(theme_studio_default())
+  let labels = ThemeStudioLabels::{ ..theme_studio_labels(loc=Locale::ZhCn), reset: fn() { "Start over" } }
+  let t = case(fn(p : view::View) {
+    let _ = theme_studio_node(p, fn() { st.get() }, fn(_v) { () }, fn(v) { st.set(v) }, labels~, width=fn() { 320.0 })
+  }, w=420.0, h=700.0)
+  t.run_shown(600.0)
+  debug_assert(t.query(view::Role::Button, label="返回") is None, "no Back where none is given")
+  debug_assert(t.query(view::Role::Group, label="调色板") is Some(_) && t.query(view::Role::Slider, label="色相") is Some(_), "its words in the locale")
+  let r = rect_of(t, view::Role::Button, "色相 263")
+  t.press_at(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  t.run_shown(300.0)
+  debug_assert(rect_of(t, view::Role::Button, "色相 263") == r, "held, never scaled")
+  t.release(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  t.run_shown(300.0)
+  debug_assert(st.get().hue == 263.0, "pressed")
+  debug_assert(t.query(view::Role::Button, label="Start over") is Some(_), "a word of the caller's own")
+  t.dispose()
+}

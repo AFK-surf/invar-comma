@@ -1,0 +1,786 @@
+// Theme Studio: a custom theme picked as one OKLCH sample (hue, chroma, lightness) on a pad, with its scheme (auto,
+// light, dark) and preset hues; and the swatch a theme picker shows for a theme. Every change goes to the caller, whose
+// sample `comma_tokens::colors_for` draws the whole app in: a drag only previews it, and it is made the theme as it is let
+// go. The words are the caller's (`ThemeStudioLabels`), English by default.
+
+import "comma_icons"
+import "comma_tokens"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///|
+/// The scheme a custom theme is drawn in: the system's, or light or dark whatever the system is.
+#derive(Eq)
+pub enum ThemeScheme {
+  System
+  Light
+  Dark
+}
+
+///|
+/// Its id as kept in preferences: `system`, `light`, `dark`.
+pub fn ThemeScheme::id(self : ThemeScheme) -> String {
+  match self {
+    ThemeScheme::System => "system"
+    ThemeScheme::Light => "light"
+    ThemeScheme::Dark => "dark"
+  }
+}
+
+///|
+/// The scheme kept as `id` (`ThemeScheme::id`); the system's for any other.
+pub fn theme_scheme_of(id : String) -> ThemeScheme {
+  match id {
+    "light" => ThemeScheme::Light
+    "dark" => ThemeScheme::Dark
+    _ => ThemeScheme::System
+  }
+}
+
+///|
+/// A custom theme: its scheme and its OKLCH sample (`hue` in degrees, `chroma` a gain up to
+/// `comma_tokens::theme_chroma_gain_max`, `lightness` between `theme_lightness_min` and `theme_lightness_max`).
+#derive(Eq)
+pub struct ThemeStudio {
+  pub scheme : ThemeScheme
+  pub hue : Double
+  pub chroma : Double
+  pub lightness : Double
+}
+
+///|
+/// Comma's default sample in the system's scheme; with `dark`, in the dark scheme or the light one.
+pub fn theme_studio_default(dark? : Bool) -> ThemeStudio {
+  let t = comma_tokens::default_theme
+  let scheme = match dark {
+    Some(true) => ThemeScheme::Dark
+    Some(false) => ThemeScheme::Light
+    None => ThemeScheme::System
+  }
+  ThemeStudio::{ scheme, hue: t.h, chroma: t.c, lightness: t.l }
+}
+
+///|
+/// The theme sample it draws the app in (`set_theme`).
+pub fn theme_studio_theme(studio : ThemeStudio) -> comma_tokens::Theme {
+  comma_tokens::Theme::{ h: studio.hue, c: studio.chroma, l: studio.lightness }
+}
+
+///|
+/// The theme sample it draws the app in (`theme_studio_theme`).
+pub fn ThemeStudio::theme(self : ThemeStudio) -> comma_tokens::Theme {
+  theme_studio_theme(self)
+}
+
+///|
+/// Whether it is drawn dark, the system dark or not (`system_dark`).
+pub fn theme_studio_is_dark(studio : ThemeStudio, system_dark : Bool) -> Bool {
+  match studio.scheme {
+    ThemeScheme::Dark => true
+    ThemeScheme::Light => false
+    ThemeScheme::System => system_dark
+  }
+}
+
+// (the presets' hues, and their chroma: Comma's default sample's)
+let studio_preset_hues : Array[Double] = [263.0, 300.0, 348.0, 22.0, 48.0, 145.0, 188.0]
+
+///|
+/// The chroma a preset sets (Comma's default sample's).
+pub let theme_studio_preset_chroma : Double = 0.025416203507169444
+
+///|
+/// The preset hues, in the order the studio shows them.
+pub fn theme_studio_presets() -> Array[Double] {
+  studio_preset_hues.copy()
+}
+
+///|
+/// Whether `studio` is on the preset of `preset_hue`: its hue within a degree of it, round the circle (359.5 is on 0).
+pub fn theme_studio_swatch_matches(studio : ThemeStudio, preset_hue : Double) -> Bool {
+  let d = (wrap_hue(studio.hue) - wrap_hue(preset_hue)).abs()
+  (if d > 180.0 { 360.0 - d } else { d }) <= 1.0
+}
+
+// (a hue in [0, 360))
+fn wrap_hue(h : Double) -> Double {
+  if h - h != 0.0 {
+    return 0.0
+  }
+  h - (h / 360.0).floor() * 360.0
+}
+
+// (the preset `studio` is on, by its place among them; -1 none)
+fn studio_preset_at(studio : ThemeStudio) -> Int {
+  for i, h in studio_preset_hues {
+    if theme_studio_swatch_matches(studio, h) {
+      return i
+    }
+  }
+  -1
+}
+
+///|
+/// The words of a studio, each read as it is drawn; `preset` names a preset swatch by its hue in whole degrees.
+pub struct ThemeStudioLabels {
+  pub back : () -> String
+  pub title : () -> String
+  pub subtitle : () -> String
+  pub system : () -> String
+  pub light : () -> String
+  pub dark : () -> String
+  pub pad : () -> String
+  pub lightness : () -> String
+  pub chroma : () -> String
+  pub hue : () -> String
+  pub presets : () -> String
+  pub preset : (Int) -> String
+  pub reset : () -> String
+}
+
+///|
+/// A studio's words in `loc` (English by default).
+pub fn theme_studio_labels(loc~ : Locale = Locale::En) -> ThemeStudioLabels {
+  let w = fn(key : String) -> () -> String { fn() { theme_studio_word(loc, key) } }
+  ThemeStudioLabels::{
+    back: w("back"),
+    title: w("title"),
+    subtitle: w("subtitle"),
+    system: w("system"),
+    light: w("light"),
+    dark: w("dark"),
+    pad: w("pad"),
+    lightness: w("lightness"),
+    chroma: w("chroma"),
+    hue: w("hue"),
+    presets: w("presets"),
+    preset: fn(hue : Int) { theme_studio_word(loc, "preset") + hue.to_string() },
+    reset: w("reset"),
+  }
+}
+
+// --- The pad's channels -------------------------------------------------------------------------------------------
+
+///|
+/// One of the three indicators on the studio's pad, each on its own plane of the sample: lightness on hue × lightness,
+/// chroma on lightness × chroma, hue on hue × chroma.
+#derive(Eq)
+pub enum ThemeChannel {
+  Lightness
+  Chroma
+  Hue
+}
+
+// (an indicator's size: the 22 chip × 1.728; the one dragged a size larger)
+let indicator_side : Double = (comma_tokens::space_2xl + comma_tokens::space_xxs) * 1.728
+
+let indicator_active : Double = 1.2
+
+// (an indicator let go comes to rest on a spring of a 0.3 s response, critically damped: (2π / 0.3)²)
+let settle_stiffness : Double = 438.6490844928604
+
+// (the pad's dots: one 2 across in the middle of each 12 tile)
+let studio_dot_every : Double = 12.0
+
+// (the pad's height, and of it the planes': the strip at its foot kept for the readout)
+let studio_pad_h : Double = comma_tokens::space_10xl * 2.0
+
+let studio_plane_h : Double = studio_pad_h - 52.0
+
+fn clamp_d(v : Double, lo : Double, hi : Double) -> Double {
+  if v < lo {
+    lo
+  } else if v > hi {
+    hi
+  } else {
+    v
+  }
+}
+
+fn lightness_to_pad(l : Double) -> Double {
+  (clamp_d(l, comma_tokens::theme_lightness_min, comma_tokens::theme_lightness_max) - comma_tokens::theme_lightness_min) / (comma_tokens::theme_lightness_max - comma_tokens::theme_lightness_min)
+}
+
+fn pad_to_lightness(u : Double) -> Double {
+  comma_tokens::theme_lightness_min + clamp_d(u, 0.0, 1.0) * (comma_tokens::theme_lightness_max - comma_tokens::theme_lightness_min)
+}
+
+// (how much of its gain a chroma shows at lightness `l`)
+fn chroma_envelope(l : Double) -> Double {
+  4.0 * l * (1.0 - l)
+}
+
+///|
+/// Where `channel`'s indicator is centred on a `w` × `h` plane for `studio`: hue across and the shown chroma down for
+/// hue; lightness across and that chroma down for chroma; hue across and lightness up for lightness.
+pub fn theme_channel_center(channel : ThemeChannel, studio : ThemeStudio, w : Double, h : Double) -> (Double, Double) {
+  let light = clamp_d(studio.lightness, 0.0, 1.0)
+  let pad = lightness_to_pad(studio.lightness)
+  let hue_x = clamp_d(studio.hue, 0.0, 360.0) / 360.0 * w
+  let chroma_y = (1.0 - studio.chroma * chroma_envelope(light) / comma_tokens::theme_chroma_gain_max) * h
+  match channel {
+    ThemeChannel::Hue => (hue_x, chroma_y)
+    ThemeChannel::Chroma => (pad * w, chroma_y)
+    ThemeChannel::Lightness => (hue_x, (1.0 - pad) * h)
+  }
+}
+
+// (an indicator of `size` kept whole on the plane)
+fn clamp_center(p : (Double, Double), w : Double, h : Double, size : Double) -> (Double, Double) {
+  let half = size / 2.0
+  (clamp_d(p.0, half, if w - half > half { w - half } else { half }), clamp_d(p.1, half, if h - half > half { h - half } else { half }))
+}
+
+// (where an indicator is drawn: hue shares an axis with each of the others, which step aside where they would cover it,
+// so each can still be taken; a press finds them where they are drawn)
+fn studio_center(ch : ThemeChannel, st : ThemeStudio, w : Double, h : Double) -> (Double, Double) {
+  let point = clamp_center(theme_channel_center(ch, st, w, h), w, h, indicator_side)
+  if ch == ThemeChannel::Hue {
+    return point
+  }
+  let hue = clamp_center(theme_channel_center(ThemeChannel::Hue, st, w, h), w, h, indicator_side)
+  let apart = fn(pos : Double, origin : Double, span : Double) -> Double {
+    let gap = indicator_side + 4.0
+    if pos <= origin - gap || pos >= origin + gap {
+      return pos
+    }
+    if origin + gap > span - indicator_side / 2.0 || (pos < origin && origin - gap >= indicator_side / 2.0) {
+      origin - gap
+    } else {
+      origin + gap
+    }
+  }
+  if ch == ThemeChannel::Chroma {
+    (apart(point.0, hue.0, w), point.1)
+  } else {
+    (point.0, apart(point.1, hue.1, h))
+  }
+}
+
+///|
+/// The indicator nearest a press at (`x`, `y`) on a `w` × `h` plane, where they are drawn (hue, then chroma, then
+/// lightness where as near).
+pub fn theme_nearest_channel(x : Double, y : Double, studio : ThemeStudio, w : Double, h : Double) -> ThemeChannel {
+  let mut best = ThemeChannel::Hue
+  let mut best_d = 1.0e300
+  for ch in [ThemeChannel::Hue, ThemeChannel::Chroma, ThemeChannel::Lightness] {
+    let p = studio_center(ch, studio, w, h)
+    let dd = (p.0 - x) * (p.0 - x) + (p.1 - y) * (p.1 - y)
+    if dd < best_d {
+      best_d = dd
+      best = ch
+    }
+  }
+  best
+}
+
+///|
+/// The sample a drag of `plane` at (`vx`, `vy`) (the plane's share across and down) makes of `studio`: each plane writes
+/// two of the sample's axes, the third kept.
+pub fn theme_sample_from_plane(plane : ThemeChannel, vx : Double, vy : Double, studio : ThemeStudio) -> ThemeStudio {
+  let x = clamp_d(vx, 0.0, 1.0)
+  let y = clamp_d(vy, 0.0, 1.0)
+  let hue = x * 360.0
+  let displayed = (1.0 - y) * comma_tokens::theme_chroma_gain_max
+  let gain = fn(l : Double) -> Double {
+    let env = chroma_envelope(clamp_d(l, 0.0, 1.0))
+    if env <= 0.000000001 {
+      studio.chroma
+    } else {
+      clamp_d(displayed / env, 0.0, comma_tokens::theme_chroma_gain_max)
+    }
+  }
+  match plane {
+    ThemeChannel::Hue => ThemeStudio::{ ..studio, hue, chroma: gain(studio.lightness) }
+    ThemeChannel::Chroma => {
+      let l = pad_to_lightness(x)
+      ThemeStudio::{ ..studio, chroma: gain(l), lightness: l }
+    }
+    ThemeChannel::Lightness => ThemeStudio::{ ..studio, hue, lightness: pad_to_lightness(1.0 - y) }
+  }
+}
+
+///|
+/// What key `code` does to `channel` of `studio`: the arrows a step up (→ ↑) or down (← ↓), a degree of hue (from its
+/// whole degree), a hundredth of the chroma's range, 0.01 of lightness; Home and End the channel's ends. None for any
+/// other key.
+pub fn theme_channel_key(channel : ThemeChannel, code : Int, studio : ThemeStudio) -> Option[ThemeStudio] {
+  let up = code == ui::key_code_right || code == ui::key_code_up
+  let down = code == ui::key_code_left || code == ui::key_code_down
+  let by = if up { 1.0 } else { -1.0 }
+  let st = studio
+  if up || down {
+    Some(
+      match channel {
+        ThemeChannel::Hue => ThemeStudio::{ ..st, hue: clamp_d(st.hue.round() + by, 0.0, 360.0) }
+        ThemeChannel::Chroma => ThemeStudio::{ ..st, chroma: clamp_d(st.chroma + by * comma_tokens::theme_chroma_gain_max / 100.0, 0.0, comma_tokens::theme_chroma_gain_max) }
+        ThemeChannel::Lightness => ThemeStudio::{ ..st, lightness: clamp_d(st.lightness + by * 0.01, comma_tokens::theme_lightness_min, comma_tokens::theme_lightness_max) }
+      },
+    )
+  } else if code == ui::key_code_home {
+    Some(
+      match channel {
+        ThemeChannel::Hue => ThemeStudio::{ ..st, hue: 0.0 }
+        ThemeChannel::Chroma => ThemeStudio::{ ..st, chroma: 0.0 }
+        ThemeChannel::Lightness => ThemeStudio::{ ..st, lightness: comma_tokens::theme_lightness_min }
+      },
+    )
+  } else if code == ui::key_code_end {
+    Some(
+      match channel {
+        ThemeChannel::Hue => ThemeStudio::{ ..st, hue: 360.0 }
+        ThemeChannel::Chroma => ThemeStudio::{ ..st, chroma: comma_tokens::theme_chroma_gain_max }
+        ThemeChannel::Lightness => ThemeStudio::{ ..st, lightness: comma_tokens::theme_lightness_max }
+      },
+    )
+  } else {
+    None
+  }
+}
+
+///|
+/// A channel of `studio` as its slider says it: what it is now, its least and its most (whole percents of lightness and
+/// of the chroma's range, whole degrees of hue).
+pub fn theme_channel_range(channel : ThemeChannel, studio : ThemeStudio) -> (Double, Double, Double) {
+  match channel {
+    ThemeChannel::Hue => (clamp_d(studio.hue, 0.0, 360.0).round(), 0.0, 360.0)
+    ThemeChannel::Chroma => ((studio.chroma / comma_tokens::theme_chroma_gain_max * 100.0).round(), 0.0, 100.0)
+    ThemeChannel::Lightness => ((studio.lightness * 100.0).round(), (comma_tokens::theme_lightness_min * 100.0).round(), (comma_tokens::theme_lightness_max * 100.0).round())
+  }
+}
+
+// (a channel as the readout says it)
+fn channel_value(channel : ThemeChannel, st : ThemeStudio) -> String {
+  let (v, _, _) = theme_channel_range(channel, st)
+  v.to_int().to_string() + (if channel == ThemeChannel::Hue { "°" } else { "" })
+}
+
+// (an indicator's fill: lightness grey at the sample's lightness; chroma the sample; hue the sample at least 0.1 chroma)
+fn channel_fill(channel : ThemeChannel, st : ThemeStudio) -> Int64 {
+  let l = clamp_d(st.lightness, 0.0, 1.0)
+  let sample = st.chroma * chroma_envelope(l)
+  let c = match channel {
+    ThemeChannel::Lightness => 0.0
+    ThemeChannel::Chroma => sample
+    ThemeChannel::Hue => if sample > 0.1 { sample } else { 0.1 }
+  }
+  opaque(comma_tokens::oklch_rgb(l, c, wrap_hue(st.hue)))
+}
+
+// (its glyph: dark on a light fill (lightness 0.6 or more), else light)
+fn channel_glyph_ink(lightness : Double) -> Int64 {
+  opaque(comma_tokens::oklch_rgb(if clamp_d(lightness, 0.0, 1.0) >= 0.6 { 0.2 } else { 0.98 }, 0.0, 0.0))
+}
+
+fn opaque(c : Int64) -> Int64 {
+  (c & 0xFFFFFF00L) | 0xFFL
+}
+
+fn channel_glyph(channel : ThemeChannel) -> String {
+  match channel {
+    ThemeChannel::Lightness => "L"
+    ThemeChannel::Chroma => "C"
+    ThemeChannel::Hue => "H"
+  }
+}
+
+fn channel_name(channel : ThemeChannel, labels : ThemeStudioLabels) -> String {
+  match channel {
+    ThemeChannel::Lightness => (labels.lightness)()
+    ThemeChannel::Chroma => (labels.chroma)()
+    ThemeChannel::Hue => (labels.hue)()
+  }
+}
+
+fn studio_dots(w : Double, h : Double, ink : Int64) -> Array[paint::Rect] {
+  let out : Array[paint::Rect] = []
+  let half = studio_dot_every / 2.0
+  let mut y = half
+  while y - 1.0 < h {
+    let mut x = half
+    while x - 1.0 < w {
+      out.push(paint::rect(x - 1.0, y - 1.0, 2.0, 2.0, color=ink, corners=(1.0, 1.0, 1.0, 1.0)))
+      x += studio_dot_every
+    }
+    y += studio_dot_every
+  }
+  out
+}
+
+// --- Nodes ----------------------------------------------------------------------------------------------------------
+
+///|
+/// A theme's swatch in `parent` (a theme picker's row and trigger): `look` the theme (dark or not, its sample, the
+/// lightness its dot is drawn at), its `bg-primary` with its `border-primary`, a dot of the sample and "Aa" in the
+/// sample darkened toward `text-primary` until it reads (4.5:1).
+pub fn theme_swatch_node(parent : view::View, look : () -> (Bool, comma_tokens::Theme, Double)) -> view::View {
+  parent.box(fn(s : view::View) -> Unit {
+    let _ = s
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(comma_tokens::space_xs))
+    .height(view::Live::Is(Some(comma_tokens::space_2xl)))
+    .padding(view::Live::Is((comma_tokens::space_xs, 0.0, comma_tokens::space_xs, 0.0)))
+    .shrink(view::Live::Is(0.0))
+    let cs = fn() {
+      let (dark, t, _) = look()
+      comma_tokens::colors_for(dark, t)
+    }
+    face(s, fn() { comma_tokens::radius_md }, fn() { cs().bg_primary }, edge=fn() { (comma_tokens::border_width_default, cs().border_primary) })
+    let ink = fn() {
+      let (_, t, l) = look()
+      opaque(comma_tokens::oklch_rgb(l, t.c * chroma_envelope(l), t.h))
+    }
+    let _ = s.box(fn(d : view::View) -> Unit {
+      let _ = d.width(view::Live::Is(Some(tw(1.5)))).height(view::Live::Is(Some(tw(1.5)))).radius(view::Live::Is(tw(0.75))).ground(view::Live::By(ink))
+    })
+    let readable = fn() {
+      let c = cs()
+      let color = ink()
+      for i in 0..<10 {
+        let candidate = mix(c.text_primary, i.to_double() / 10.0, color)
+        if ui::contrast_ratio(c.bg_primary, candidate) >= 4.5 {
+          return candidate
+        }
+      }
+      c.text_primary
+    }
+    let _ = text_node(s, fn() { "Aa" }, role=comma_tokens::TypeRole::{ ..comma_tokens::type_micro, line: 11.0 }, weight=comma_tokens::weight_medium, ink=readable, one_line=true)
+  })
+}
+
+// (a part of the studio as it opens: from opacity 0 and `motion-distance-reveal-item` lower over spatial-move, the one
+// after it `reveal-stagger` later; `words` the panel's own share, faded as one)
+fn studio_chunk(v : view::View, at : Int, words : () -> Double) -> Unit {
+  let e = Eased::new(0.0)
+  v.reacts(fn() { true }, fn(_on : Bool) { e.go(v, 1.0, comma_tokens::ms_spatial_move, comma_tokens::ease_smooth_out, delay=at.to_double() * comma_tokens::ms_reveal_stagger) })
+  let _ = v
+  .group_alpha(view::Live::By(fn() { e.shown(v) * words() }))
+  .offset(view::Live::By(fn() { (0.0, comma_tokens::motion_distance_reveal_item * (1.0 - e.shown(v))) }))
+}
+
+///|
+/// Theme Studio in `parent`, `width` across (the window's less 32, at most 320, by default): its header (`back` where
+/// given, its title and subtitle, Reset back to Comma's default sample in the same scheme), the scheme switch (auto, the
+/// sun, the moon), the pad (bg-secondary dotted every 12, its three indicators over the lightness / chroma / hue readout:
+/// a press takes the nearest and drags its plane, each a slider from the keys) and the preset swatches, the one the
+/// sample is on ringed in `border-brand`. A drag goes to `on_preview` (None once it is let go or the studio goes) and is
+/// given to `on_commit` as it is let go; every other change goes to `on_commit` at once. A press answers by its ground
+/// and ink, never a scale under the mouse. `words`: the share its words and parts are shown at (a panel opening). The
+/// node.
+pub fn theme_studio_node(
+  parent : view::View,
+  studio : () -> ThemeStudio,
+  on_preview : (Option[ThemeStudio]) -> Unit,
+  on_commit : (ThemeStudio) -> Unit,
+  back? : () -> Unit,
+  labels~ : ThemeStudioLabels = theme_studio_labels(),
+  width? : () -> Double,
+  words~ : () -> Double = fn() { 1.0 },
+) -> view::View {
+  parent.box(fn(panel : view::View) -> Unit {
+    let panel_w = match width {
+      Some(f) => f
+      None => fn() { clamp_d(ui::window_size_now().0 - 32.0, 0.0, 320.0) }
+    }
+    let pad_w = fn() { panel_w() - comma_tokens::space_md * 2.0 }
+    let _ = panel
+    .width(view::Live::By(fn() { Some(panel_w()) }))
+    .gap(view::Live::Is(comma_tokens::space_lg))
+    .padding(view::Live::Is((comma_tokens::space_md, comma_tokens::space_md, comma_tokens::space_md, comma_tokens::space_md)))
+    // (a drag's sample till it is let go; the plane it drags, and where the pointer holds it)
+    let draft : signals::Signal[Option[ThemeStudio]] = signals::signal(None)
+    panel.owns(fn() { if draft.untracked().is_some() { on_preview(None) } }) |> ignore
+    let preview = fn(st : ThemeStudio) {
+      draft.set(Some(st))
+      on_preview(Some(st))
+    }
+    let held : signals::Signal[Option[(ThemeChannel, Double, Double)]] = signals::signal(None)
+    let shown = panel.memo(fn() {
+      match draft.get() {
+        Some(d) => d
+        None => studio()
+      }
+    })
+    let set_now = fn(next : ThemeStudio) { cause(fn() { on_commit(next) }) }
+    // (the scheme, whether it is Comma's default sample, and which preset it is on, apart from the sample: a drag wakes
+    // a scheme's button or a swatch only as it is chosen or no longer)
+    let scheme_now = signals::signal(signals::untracked(fn() { studio() }).scheme)
+    let is_default = signals::signal(false)
+    let presets_on : Array[signals::Signal[Bool]] = []
+    for _h in studio_preset_hues {
+      presets_on.push(signals::signal(false))
+    }
+    panel.reacts(fn() {
+      let st = shown()
+      let d = theme_studio_default()
+      (st.scheme, studio_preset_at(st), st.hue == d.hue && st.chroma == d.chroma && st.lightness == d.lightness)
+    }, fn(now : (ThemeScheme, Int, Bool)) -> Unit {
+      scheme_now.set(now.0)
+      for i, on in presets_on {
+        on.set(i == now.1)
+      }
+      is_default.set(now.2)
+    })
+    // (header: the back button (`4xl` square, `-ml-xs`, rounded-md, text-secondary, its 20 chevron), the title and its
+    // subtitle, Reset)
+    let _ = panel.box(fn(h : view::View) -> Unit {
+      let _ = h.alpha(view::Live::By(words)).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).gap(view::Live::Is(comma_tokens::space_sm))
+      match back {
+        Some(go_back) => {
+          let _ = plain_button_node(h, labels.back, go_back, hover_ground=false, fn(b : view::View) {
+            let _ = b
+            .width(view::Live::Is(Some(comma_tokens::space_4xl)))
+            .height(view::Live::Is(Some(comma_tokens::space_4xl)))
+            .shrink(view::Live::Is(0.0))
+            .margin(view::Live::Is((-comma_tokens::space_xs, 0.0, 0.0, 0.0)))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .lies_along(view::Live::Is(view::Lies::Middle))
+            let hd = hand(b)
+            face(b, fn() { comma_tokens::radius_md }, fn() { let c = colors(); hd.ground(alpha(c.bg_primary, 0.0), c.bg_primary, c.bg_tertiary) })
+            press_scale(b, comma_tokens::motion_scale_tactile_pressed)
+            let _ = icon_node(b, comma_icons::outlined_chevron_left_small, tw(5.0), fn() { let c = colors(); hd.ink(c.text_secondary, c.text_primary) })
+          })
+        }
+        None => ()
+      }
+      let _ = h.box(fn(d : view::View) -> Unit {
+        let _ = d.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).gap(view::Live::Is(comma_tokens::space_xxs))
+        let _ = text_node(d, labels.title, role=comma_tokens::type_small, weight=comma_tokens::weight_semibold, ink=fn() { colors().text_primary }, one_line=true)
+        let _ = text_node(d, labels.subtitle, role=comma_tokens::type_mini, ink=fn() { colors().text_tertiary })
+      })
+      let _ = button_node(h, labels.reset, fn() {
+        let st = signals::untracked(studio)
+        set_now(ThemeStudio::{ ..theme_studio_default(), scheme: st.scheme })
+      }, hierarchy=Hierarchy::TertiaryGray, size=Size::Xs, disabled=fn() { is_default.get() })
+    })
+    // (the studio under its header: `gap-md`)
+    let _ = panel.box(fn(body : view::View) -> Unit {
+      let _ = body.gap(view::Live::Is(comma_tokens::space_md))
+      let _ = body.box(fn(stage : view::View) -> Unit {
+        let _ = stage.gap(view::Live::Is(comma_tokens::space_md))
+        studio_chunk(stage, 0, words)
+        // (scheme: `align-self center; padding xxs; 0.5px border-primary; rounded-lg; bg-secondary`; its buttons in
+        // text-secondary, the chosen one on the sliding bg-primary pill, one under the hand bg-primary)
+        let _ = stage.box(fn(row_box : view::View) -> Unit {
+          let _ = row_box.lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let _ = row_box.box(fn(sc : view::View) -> Unit {
+            let _ = sc.row(view::Live::Is(true)).padding(view::Live::Is((comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs, comma_tokens::space_xxs)))
+            face(sc, fn() { comma_tokens::radius_lg }, fn() { colors().bg_secondary }, edge=fn() { (comma_tokens::border_width_0_5, colors().border_primary) })
+            let seg = segmented_indicator_node(
+              sc,
+              fn() { scheme_now.get().id() },
+              fn() { comma_tokens::radius_md },
+              fn() { colors().bg_primary },
+              edge=fn() { (comma_tokens::border_width_0_5, colors().border_primary) },
+              shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
+            )
+            for opt in [(ThemeScheme::System, labels.system), (ThemeScheme::Light, labels.light), (ThemeScheme::Dark, labels.dark)] {
+              let (scheme, label) = opt
+              let on = fn() { scheme_now.get() == scheme }
+              let btn = plain_button_node(sc, label, fn() { set_now(ThemeStudio::{ ..signals::untracked(studio), scheme }) }, hover_ground=false, fn(b : view::View) {
+                // (Button xs: `h-4xl px-md rounded-md`, its label `px-0.5`; icon-only `w-4xl`)
+                let _ = b.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle)).height(view::Live::Is(Some(comma_tokens::space_4xl)))
+                if scheme == ThemeScheme::System {
+                  let _ = b.padding(view::Live::Is((comma_tokens::space_md + tw(0.5), 0.0, comma_tokens::space_md + tw(0.5), 0.0)))
+                } else {
+                  let _ = b.width(view::Live::Is(Some(comma_tokens::space_4xl)))
+                }
+                let hd = hand(b, on=fn() { !on() })
+                // (the chosen one's own ground and edge until the pill has measured it)
+                let first = fn() { on() && !seg.is_ready() }
+                face(b, fn() { comma_tokens::radius_md }, fn() { let c = colors(); if first() { c.bg_primary } else { hd.ground(alpha(c.bg_primary, 0.0), c.bg_primary, c.bg_primary) } }, edge=fn() { (comma_tokens::border_width_0_5, if first() { colors().border_primary } else { 0L }) }, shadow=fn() { if first() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) } else { [] } })
+                press_scale(b, comma_tokens::motion_scale_tactile_pressed)
+                let ink = fn() { let c = colors(); if on() { c.text_primary } else { hd.ink(c.text_secondary, c.text_primary) } }
+                if scheme == ThemeScheme::System {
+                  let _ = text_node(b, label, role=comma_tokens::type_small, weight=comma_tokens::weight_medium, ink~, one_line=true)
+                } else {
+                  let _ = icon_node(b, if scheme == ThemeScheme::Light { comma_icons::outlined_sun } else { comma_icons::outlined_moon }, tw(4.0), ink)
+                }
+              })
+              let _ = btn.says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=label(), pressed=on())) }))
+              seg.register(scheme.id(), btn)
+            }
+          })
+        })
+        // (the pad: its readout at its foot and the three indicators, each on its own plane of the sample. A press takes
+        // the nearest indicator and drags its plane, the others following the sample; the sample is given as it is let
+        // go. Each indicator a slider of its own from the keys: the arrows a step, Home and End its ends)
+        let inds : Array[(ThemeChannel, view::View)] = []
+        let center = fn(at : ThemeChannel) -> (Double, Double) {
+          let w = pad_w()
+          match held.get() {
+            Some((plane, vx, vy)) if plane == at => clamp_center((vx * w, vy * studio_plane_h), w, studio_plane_h, indicator_side * indicator_active)
+            _ => studio_center(at, shown(), w, studio_plane_h)
+          }
+        }
+        let _ = stage.box(fn(frame : view::View) -> Unit {
+          // (`shadow-sm, inset 0 0.5px 0 text-primary 8%`, cast round the pad: it clips what it holds)
+          face(frame, fn() { comma_tokens::radius_md }, fn() { colors().bg_secondary }, shadow=fn() { elevation(comma_tokens::shadow_sm, comma_tokens::shadow_dark_sm) }, insets=fn() { [paint::inset_shadow(color=alpha(colors().text_primary, 0.08), dy=0.5)] })
+          let _ = frame.box(fn(cv : view::View) -> Unit {
+            let _ = cv
+            .height(view::Live::Is(Some(studio_pad_h)))
+            .radius(view::Live::Is(comma_tokens::radius_md))
+            .clips(view::Live::Is(true))
+            .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=(labels.pad)())) }))
+            .cursor(view::Live::Is(Some(view::Cursor::Hand)))
+            .rects(view::Live::By(fn() { studio_dots(pad_w(), studio_pad_h, alpha(colors().border_primary, 0.7)) }))
+            let _ = cv.on_drag(fn(d : view::Drag) -> Unit {
+              if d.w <= 0.0 || d.h <= 0.0 {
+                return
+              }
+              match d.kind {
+                view::DragIs::Down => {
+                  let st = signals::untracked(shown)
+                  let plane = theme_nearest_channel(d.x, d.y, st, d.w, studio_plane_h)
+                  held.set(Some((plane, d.x / d.w, d.y / studio_plane_h)))
+                  preview(theme_sample_from_plane(plane, d.x / d.w, d.y / studio_plane_h, st))
+                  for e in inds {
+                    if e.0 == plane {
+                      let _ = e.1.ask_focus()
+                    }
+                  }
+                }
+                view::DragIs::Moved =>
+                match signals::untracked(fn() { held.get() }) {
+                  Some((plane, _, _)) => {
+                    held.set(Some((plane, d.x / d.w, d.y / studio_plane_h)))
+                    preview(theme_sample_from_plane(plane, d.x / d.w, d.y / studio_plane_h, signals::untracked(shown)))
+                  }
+                  None => ()
+                }
+                view::DragIs::Up | view::DragIs::Off => {
+                  let done = signals::untracked(fn() { draft.get() })
+                  held.set(None)
+                  draft.set(None)
+                  match done {
+                    Some(st) => {
+                      set_now(st)
+                      on_preview(None)
+                    }
+                    None => ()
+                  }
+                }
+              }
+            }, captures=true)
+            // (the readout: `bottom-lg`, in the middle, `gap-md px-md py-xs rounded-full`, bg-primary 72%, shadow-xs,
+            // text-xs medium text-tertiary 0.01em, its values text-secondary tabular)
+            let _ = cv.box(fn(foot : view::View) -> Unit {
+              let _ = foot.over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(comma_tokens::space_lg))).lines_up(view::Live::Is(Some(view::Along::Middle))).points(view::Live::Is(false))
+              let _ = foot.box(fn(ro : view::View) -> Unit {
+                let _ = ro.row(view::Live::Is(true)).gap(view::Live::Is(comma_tokens::space_md)).padding(view::Live::Is((comma_tokens::space_md, comma_tokens::space_xs, comma_tokens::space_md, comma_tokens::space_xs)))
+                face(ro, fn() { (comma_tokens::type_mini.line + 2.0 * comma_tokens::space_xs) / 2.0 }, fn() { alpha(colors().bg_primary, 0.72) }, shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) })
+                let role = with_tracking(comma_tokens::type_mini, 0.01)
+                for ch in [ThemeChannel::Lightness, ThemeChannel::Chroma, ThemeChannel::Hue] {
+                  let at = ch
+                  let _ = ro.box(fn(r : view::View) -> Unit {
+                    let _ = r.row(view::Live::Is(true)).gap(view::Live::Is(comma_tokens::space_xs))
+                    // (its name, or its letter where the names would not fit the pad at the words' size)
+                    let _ = text_node(r, fn() { if ui::font_scale() * 250.0 > pad_w() - 16.0 { channel_glyph(at) } else { channel_name(at, labels) } }, role~, weight=comma_tokens::weight_medium, ink=fn() { colors().text_tertiary }, one_line=true)
+                    // (its value as wide as its widest, so the readout never changes width as a value gains or
+                    // loses a digit: the widest kept unseen under it)
+                    let _ = r.box(fn(vb : view::View) -> Unit {
+                      let widest = if at == ThemeChannel::Hue { "360°" } else { "100" }
+                      let _ = text_node(vb, fn() { widest }, role~, weight=comma_tokens::weight_medium, one_line=true).words_tabular(view::Live::Is(Some(true))).alpha(view::Live::Is(0.0))
+                      let _ = vb.box(fn(o : view::View) -> Unit {
+                        let _ = o.over(view::Live::Is(true))
+                        let _ = text_node(o, fn() { channel_value(at, shown()) }, role~, weight=comma_tokens::weight_medium, ink=fn() { colors().text_secondary }, one_line=true).words_tabular(view::Live::Is(Some(true)))
+                      })
+                    })
+                  })
+                }
+              })
+            })
+            for ch in [ThemeChannel::Lightness, ThemeChannel::Chroma, ThemeChannel::Hue] {
+              let at = ch
+              let _ = cv.box(fn(ind : view::View) -> Unit {
+                // (a drag follows the pointer; a change from the keys or a preset settles from where it was)
+                let start = signals::untracked(fn() { center(at) })
+                let sx = Eased::new(start.0)
+                let sy = Eased::new(start.1)
+                ind.reacts(fn() { (center(at), held.get().is_some()) }, fn(state : ((Double, Double), Bool)) {
+                  let (point, dragging) = state
+                  if dragging {
+                    sx.go(ind, point.0, 1.0, comma_tokens::ease_smooth_out)
+                    sy.go(ind, point.1, 1.0, comma_tokens::ease_smooth_out)
+                  } else {
+                    sx.spring(ind, point.0, settle_stiffness, 1.0)
+                    sy.spring(ind, point.1, settle_stiffness, 1.0)
+                  }
+                })
+                inds.push((at, ind))
+                let _ = ind
+                .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
+                .width(view::Live::Is(Some(indicator_side)))
+                .height(view::Live::Is(Some(indicator_side)))
+                .offset(view::Live::By(fn() {
+                  let (cx, cy) = if held.get().is_some() { center(at) } else { (sx.shown(ind), sy.shown(ind)) }
+                  (cx - indicator_side / 2.0, cy - indicator_side / 2.0)
+                }))
+                .points(view::Live::Is(false))
+                .focusable(view::Live::Is(true))
+                .says(view::Live::By(fn() { Some(view::said(view::Role::Slider, label=channel_name(at, labels), value=channel_value(at, shown()), range=theme_channel_range(at, shown()))) }))
+                .on_key(fn(k : view::Key) -> Bool {
+                  if !ind.focused() || k.mods != 0 {
+                    return false
+                  }
+                  match theme_channel_key(at, k.code, signals::untracked(studio)) {
+                    Some(st) => {
+                      set_now(st)
+                      true
+                    }
+                    None => false
+                  }
+                })
+                // (its fill, whole: a white ring `spacing-xs` wide inside it, shadow-sm, its letter micro semibold;
+                // a size larger while dragged, over feedback-in; the keyboard's focus a grey ring round it)
+                let _ = ind.box(fn(fill : view::View) -> Unit {
+                  let _ = fill.over(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
+                  let big = eased_by(fill, fn() { !ui::reduced_motion() && (match held.get() { Some((plane, _, _)) => plane == at; None => false }) }, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
+                  let _ = fill.scale(view::Live::By(fn() { 1.0 + (indicator_active - 1.0) * big.shown(fill) }))
+                  face(fill, fn() { indicator_side / 2.0 }, fn() { channel_fill(at, shown()) }, edge=fn() { (comma_tokens::space_xs, colors().text_white) }, shadow=fn() { elevation(comma_tokens::shadow_sm, comma_tokens::shadow_dark_sm) })
+                  let _ = fill.radius(view::Live::Is(indicator_side / 2.0)).ring(view::Live::By(fn() { if ind.focus_shown() { (focus_ring_width(), 0.0, focus_ink_gray()) } else { (0.0, 0.0, 0L) } }))
+                  let _ = text_node(fill, fn() { channel_glyph(at) }, role=comma_tokens::type_micro, weight=comma_tokens::weight_semibold, ink=fn() { channel_glyph_ink(shown().lightness) }, one_line=true)
+                })
+              })
+            }
+          })
+        })
+      })
+      // (the presets: their hues at the default sample's chroma, the lightness kept, spread across; each a `4xl` round
+      // button holding its 22 chip of `oklch(0.74 0.12 hue)` (a 1px line inside it of text-primary 12%, shadow-xs); the
+      // one the sample is on ringed 2px border-brand 2px off its chip)
+      let _ = body.box(fn(sw : view::View) -> Unit {
+        studio_chunk(sw, 1, words)
+        let _ = sw.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Between)).says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=(labels.presets)())) }))
+        for i, hue in studio_preset_hues {
+          let at = i
+          let h = hue
+          let on = fn() { presets_on[at].get() }
+          let label = fn() { (labels.preset)(h.to_int()) }
+          let btn = plain_button_node(sw, label, fn() { set_now(ThemeStudio::{ ..signals::untracked(studio), hue: h, chroma: theme_studio_preset_chroma }) }, hover_ground=false, fn(b : view::View) {
+            let _ = b
+            .radius(view::Live::Is(comma_tokens::space_4xl / 2.0))
+            .width(view::Live::Is(Some(comma_tokens::space_4xl)))
+            .height(view::Live::Is(Some(comma_tokens::space_4xl)))
+            .shrink(view::Live::Is(0.0))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .lies_along(view::Live::Is(view::Lies::Middle))
+            let hd = hand(b)
+            let _ = b.box(fn(chip : view::View) -> Unit {
+              let side = comma_tokens::space_2xl + comma_tokens::space_xxs
+              let _ = chip.width(view::Live::Is(Some(side))).height(view::Live::Is(Some(side))).points(view::Live::Is(false))
+              face(chip, fn() { side / 2.0 }, fn() { opaque(comma_tokens::oklch_rgb(0.74, 0.12, h)) }, edge=fn() { (comma_tokens::border_width_default, alpha(colors().text_primary, if hd.lit_share() > 0.5 { 0.24 } else { 0.12 })) }, shadow=fn() { if on() { [] } else { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) } }, insets=fn() { hd.sink() })
+              let _ = chip.ring(view::Live::By(fn() { if on() { (2.0, 2.0, colors().border_brand) } else { (0.0, 0.0, 0L) } }))
+            })
+            press_scale(b, comma_tokens::motion_scale_tactile_pressed)
+            ring_node(b, ink=focus_ink_gray())
+          })
+          let _ = btn.says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=label(), pressed=on())) }))
+        }
+      })
+    })
+  })
+}

@@ -71,6 +71,9 @@ pub fn search_field_decorate(v : view::View, radius~ : () -> Double = fn() { com
 /// A field frame for a custom editor: a row (its content at the top for `multiline`, else centred across) that may
 /// narrow to nothing, faded to `alpha_disabled` and taking no presses while disabled, with the I-beam cursor (not-allowed
 /// while disabled). Flat fields keep only their bottom rule. Explicit paint callbacks replace the corresponding defaults.
+/// `high_contrast` / `high_contrast_ink`: while it holds, its resting edge under the hand in that ink (an invalid or
+/// focused edge keeps its own). `loc` is where it was asked for; a library wrapping it passes its own line as `loc` and
+/// its caller's as `made_for`, and the frame is traced to both (Tree::source_of).
 pub fn input_frame_node(
   parent : view::View,
   writing : () -> Bool,
@@ -91,10 +94,14 @@ pub fn input_frame_node(
   alpha_disabled~ : Double = 0.6,
   active~ : () -> Bool = fn() { true },
   loc~ : String = "",
+  made_for~ : String = "",
+  high_contrast~ : () -> Bool = fn() { false },
+  high_contrast_ink? : () -> Int64,
   body : (view::View) -> Unit,
 ) -> view::View {
   // (`radius_by`: a live corner radius in place of `radius`; `active` passed on to the frame's paint)
-  parent.box(made_for=loc, fn(f) {
+  let (made_at, part) = source_pair(loc, made_for)
+  parent.box(made_for=part, loc=made_at, fn(f) {
     let _ = f
     .row(.Is(true))
     .lines_up(.Is(Some(if multiline { view::Along::Start } else { view::Along::Middle })))
@@ -108,7 +115,15 @@ pub fn input_frame_node(
     if search && !flat {
       let _ = search_field_decorate(f, radius=rad, shadow_outside~)
     } else {
-      let _ = input_frame_decorate(f, writing, disabled~, invalid~, flat~, active~, radius=rad).shadow_outside(.Is(shadow_outside))
+      // (`high_contrast_ink`: the mouse over what it holds (the frame itself takes no pointer: its field does), with
+      // `high_contrast` on, its resting edge in that ink (`field_edge`))
+      let _ = match high_contrast_ink {
+        Some(ink) => {
+          let hot = fn() { field_edge(hot=!disabled() && ui::pointing() == ui::Pointing::Mouse && f.pointed_in(), high_contrast=high_contrast(), high_contrast_ink=ink()) }
+          input_frame_decorate(f, writing, disabled~, invalid~, flat~, active~, radius=rad, edge_override=fn() { Some(hot()) })
+        }
+        None => input_frame_decorate(f, writing, disabled~, invalid~, flat~, active~, radius=rad)
+      }.shadow_outside(.Is(shadow_outside))
     }
     if ground is Some(fill) { let _ = f.ground(.By(fill)) }
     if edge is Some(outline) { let _ = f.edge(.By(outline)) }
