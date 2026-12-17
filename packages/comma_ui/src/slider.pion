@@ -95,7 +95,9 @@ pub fn slider_control_node(
         .ground(view::Live::By(track_color))
         if track_image is Some(img) { r.clips(.Is(true)).image(.By(img)) |> ignore }
       })
-      // (the fill, then the thumb centred at its end: the fill's own width is `thumb/2 + (W - thumb) · p`)
+      // (the thumb's centre runs over a span `thumb/2` in from each end: `p` of it is a spacer, the thumb centred at
+      // its end; the fill drawn over the spacer and the half thumb before it, `thumb/2 + (W - thumb) · p` wide. Sizes
+      // are border-box, so the spacer carries no padding or margin that would move its end off `p` of the span)
       let _ = s.box(fn(span : view::View) -> Unit {
         let _ = span
         .over(view::Live::Is(true), edges=(Some(thumb_size / 2.0), Some(0.0), Some(thumb_size / 2.0), Some(0.0)))
@@ -106,10 +108,13 @@ pub fn slider_control_node(
           let _ = f
           .width_share(view::Live::By(fn() { sl.part() }))
           .height(view::Live::Is(Some(tw(1.5))))
-          .margin(view::Live::Is((-thumb_size / 2.0, 0.0, 0.0, 0.0)))
-          .padding(view::Live::Is((thumb_size / 2.0, 0.0, 0.0, 0.0)))
-          .radius(view::Live::Is(comma_tokens::radius_full))
-          .ground(view::Live::By(fill_color))
+          let _ = f.box(fn(bar : view::View) -> Unit {
+            let _ = bar
+            .over(view::Live::Is(true), edges=(Some(-thumb_size / 2.0), Some(0.0), Some(0.0), Some(0.0)))
+            .points(view::Live::Is(false))
+            .radius(view::Live::Is(comma_tokens::radius_full))
+            .ground(view::Live::By(fill_color))
+          })
         })
         // (the stops: dot i's centre at `thumb/2 + (W - thumb) · i / (stops - 1)`, laid out `Between` across the span
         // widened by half a dot each side; over the fill, under the thumb)

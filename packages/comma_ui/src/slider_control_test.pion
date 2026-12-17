@@ -77,6 +77,45 @@ test "slider control: toast action updates its visible and accessible name in pl
   t.dispose()
 }
 
+test "slider control: the thumb's centre sits on its stop and the fill ends there, flush at both ends" {
+  let ink = 0x123456FFL
+  let v = signals::signal(0.0)
+  let t = case(fn(p) {
+    let _ = slider_control_node(p, fn() { v.get() }, fn(n) { v.set(n) }, fn() { "Stepped" }, width=240.0, stops=7, fill_color=fn() { ink })
+  })
+  t.run_shown(100.0)
+  let (x, y, w, h) = rect_of(t, .Slider, "Stepped")
+  let near_by = fn(a : Double, b : Double) -> Bool { (a - b).abs() < 0.01 }
+  let inside = fn(d : view::Drawn) -> Bool { d.y >= y && d.y + d.h <= y + h }
+  let thumb = fn() -> (Double, Double) {
+    let mut r = (0.0, 0.0)
+    for d in t.drawn() { if d.w == thumb_size && d.h == thumb_size && inside(d) { r = (d.x, d.w) } }
+    r
+  }
+  let fill = fn() -> (Double, Double) {
+    let mut r = (0.0, 0.0)
+    for d in t.drawn() { if d.ground == ink && inside(d) { r = (d.x, d.w) } }
+    r
+  }
+  let dot = fn(i : Int) -> Double { x + thumb_size / 2.0 + (w - thumb_size) * i.to_double() / 6.0 }
+  let (tx, tw0) = thumb()
+  debug_assert(near_by(tx, x) && near_by(tx + tw0 / 2.0, dot(0)), "at the start: flush left, on the first stop")
+  debug_assert(near_by(fill().0, x) && near_by(fill().0 + fill().1, tx + tw0 / 2.0), "at the start: the fill to the thumb's centre")
+  v.set(50.0)
+  t.run_shown(400.0)
+  let (tx, tw1) = thumb()
+  let (fx, fw) = fill()
+  debug_assert(near_by(tx + tw1 / 2.0, dot(3)), "half way: on the middle stop")
+  debug_assert(near_by(fx, x) && near_by(fx + fw, tx + tw1 / 2.0), "half way: the fill to the thumb's centre")
+  v.set(100.0)
+  t.run_shown(400.0)
+  let (tx, tw2) = thumb()
+  let (fx, fw) = fill()
+  debug_assert(near_by(tx + tw2, x + w) && near_by(tx + tw2 / 2.0, dot(6)), "at the end: flush right, on the last stop")
+  debug_assert(near_by(fx, x) && near_by(fx + fw, x + w - thumb_size / 2.0), "at the end: the fill to the thumb's centre")
+  t.dispose()
+}
+
 test "slider control: stops mark each position under the thumb, inked by the fill" {
   for dark in [false, true] {
     let c = colors_at(dark)
