@@ -58,7 +58,8 @@ pub fn choice_card_decorate(
 /// `active` (under the pointer, the keys on it), `bg-quaternary` while `picked`, eased over feedback-in; an inset
 /// `border-primary` outline, a gray focus ring while the keys are on it, `opacity 0.6` and the not-allowed cursor while
 /// `disabled`. Not `bordered` (a row inside a choice card, which is the outline): no ground at rest and no outline,
-/// only the `bg-secondary` and `bg-quaternary` grounds easing in.
+/// only the `bg-secondary` and `bg-quaternary` grounds easing in. `hover_ground` and `picked_ground` replace those two
+/// grounds (a see-through one mixes in without darkening).
 pub fn choice_row_decorate(
   v : view::View,
   active : () -> Bool,
@@ -66,6 +67,8 @@ pub fn choice_row_decorate(
   disabled~ : () -> Bool = fn() { false },
   radius~ : Double = comma_tokens::radius_lg,
   bordered~ : Bool = true,
+  hover_ground~ : () -> Int64 = fn() { colors().bg_secondary },
+  picked_ground~ : () -> Int64 = fn() { colors().bg_quaternary },
 ) -> view::View {
   let hand = eased_by(v, fn() { active() && !disabled() }, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
   let pick = eased_by(v, picked, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
@@ -75,9 +78,8 @@ pub fn choice_row_decorate(
   .radius(view::Live::Is(radius))
   .ring(view::Live::By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink_gray()) } else { (0.0, 0.0, 0L) } }))
   face(v, fn() { radius }, fn() {
-    let c = colors()
-    let rest = if bordered { c.bg_popup_secondary } else { 0L }
-    mix(c.bg_quaternary, pick.shown(v), mix(c.bg_secondary, hand.shown(v), rest))
+    let rest = if bordered { colors().bg_popup_secondary } else { 0L }
+    mix(picked_ground(), pick.shown(v), mix(hover_ground(), hand.shown(v), rest))
   }, edge=fn() { if bordered { (comma_tokens::border_width_default, colors().border_primary) } else { (0.0, 0L) } })
   v
 }

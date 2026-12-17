@@ -256,3 +256,54 @@ test "sidebar row decoration dresses the caller's own node" {
     t.dispose()
   }
 }
+
+test "sidebar row decoration takes the caller's hover and active grounds" {
+  for dark in [false, true] {
+    let wash = 0xFFFFFF30L
+    let held = 0x123456FFL
+    let active = signals::signal(false)
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      let _ = p.box(fn(b) {
+        let _ = b.width(.Is(Some(120.0))).height(.Is(Some(32.0)))
+        nodes.push(sidebar_row_decorate(b, active=fn() { active.get() }, hover_ground=fn() { wash }, active_ground=fn() { held }))
+      })
+    }, dark~)
+    t.run_shown(50.0)
+    let r = nodes[0].rect()
+    debug_assert((chrome_ground(t, r) & 0xFFL) == 0L, "nothing at rest")
+    t.move_to(r.0 + 10.0, r.1 + 10.0)
+    t.run_shown(400.0)
+    debug_assert(chrome_ground(t, r) == wash, "hover: the see-through wash at its own opacity")
+    t.move_to(r.0 + 400.0, r.1 + 300.0)
+    active.set(true)
+    t.run_shown(400.0)
+    debug_assert(chrome_ground(t, r) == held, "active")
+    t.dispose()
+  }
+}
+
+test "a choice row inside a card takes the caller's hover and picked grounds" {
+  for dark in [false, true] {
+    let wash = 0xFFFFFF30L
+    let held = 0x336699C0L
+    let active = signals::signal(false)
+    let picked = signals::signal(false)
+    let rows : Array[view::View] = []
+    let t = case(fn(p) {
+      rows.push(p.box(fn(v) {
+        let _ = choice_row_decorate(v, fn() { active.get() }, fn() { picked.get() }, bordered=false, hover_ground=fn() { wash }, picked_ground=fn() { held }).width(.Is(Some(200.0))).height(.Is(Some(40.0)))
+      }))
+    }, dark~)
+    t.run_shown(50.0)
+    let row = rows[0].rect()
+    debug_assert(drawn_in(t, row, fn(d) { (d.ground & 0xFFL) != 0L }) is None, "no ground at rest")
+    active.set(true)
+    t.run_shown(400.0)
+    debug_assert(drawn_in(t, row, fn(d) { d.ground == wash }) is Some(_), "active: the see-through wash at its own opacity")
+    picked.set(true)
+    t.run_shown(400.0)
+    debug_assert(drawn_in(t, row, fn(d) { d.ground == held }) is Some(_), "picked")
+    t.dispose()
+  }
+}
