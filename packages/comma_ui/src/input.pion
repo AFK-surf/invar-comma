@@ -134,7 +134,7 @@ pub fn input_frame_node(
 /// (menu/styles.ts menuFilterFieldClasses: `rounded-none border-0 border-b-0-5 border-primary bg-transparent
 /// shadow-none ring-0`, no focus ring: a plain row flush with the surface, closed by a hairline). `quiet`: focused by a
 /// press it keeps its resting edge, its focused edge and ring shown only for focus by the keyboard (InputBase's
-/// `suppressFocusRing`, `data-[focus-visible]`). The field's node.
+/// `suppressFocusRing`, `data-[focus-visible]`). `height`: the frame that tall in place of `size`'s. The field's node.
 pub fn input_node(
   parent : view::View,
   field : ui::Field,
@@ -152,10 +152,21 @@ pub fn input_node(
   secret~ : Bool = false,
   flat~ : Bool = false,
   quiet~ : Bool = false,
+  height? : Double,
 ) -> view::View {
   let in_dialog = dialog_body_making.v
   let sm = size == ControlSize::ControlSm
-  let height = if sm { tw(9.0) } else { tw(10.0) }
+  // (`height`: a caller's own `h-…` (a toolbar's 32pt field), the frame that tall with its words and their side room
+  // kept to `size`, their top and bottom room shrunk to fit a single line)
+  let fixed = height
+  let height = fixed.unwrap_or(if sm { tw(9.0) } else { tw(10.0) })
+  let py = match fixed {
+    Some(h) if lines == 1 => {
+      let room = (h - comma_tokens::type_small.line) / 2.0
+      if room < 0.0 { 0.0 } else if room > tw(2.0) { tw(2.0) } else { room }
+    }
+    _ => tw(2.0)
+  }
   let px = if sm { tw(3.0) } else { tw(3.5) }
   let icon_side = if sm { tw(4.0) } else { tw(5.0) }
   let icon_room = if sm { tw(9.0) } else { tw(10.0) }
@@ -165,7 +176,7 @@ pub fn input_node(
       Some(t) => (if quiet { t.focus_shown() } else { t.focused() }) && !disabled()
       None => false
     }
-  }, disabled~, invalid~, flat~, multiline=lines > 1, min_height=fn() { Some(height) }, shadow_outside=true, fn(f) {
+  }, disabled~, invalid~, flat~, multiline=lines > 1, min_height=fn() { Some(height) }, height?=match fixed { Some(h) => Some(fn() { Some(h) }); None => None }, shadow_outside=true, fn(f) {
     let side_icon = fn(i : comma_icons::Icon, at_start : Bool) -> Unit {
       let _ = f.box(fn(s : view::View) -> Unit {
         let edges = if at_start { (Some(px), Some(0.0), None, Some(0.0)) } else { (None, Some(0.0), Some(px), Some(0.0)) }
@@ -189,7 +200,7 @@ pub fn input_node(
       .shrink(view::Live::Is(1.0))
       .basis(view::Live::Is(Some(0.0)))
       .min_width(view::Live::Is(Some(0.0)))
-      .padding(view::Live::Is((pl, tw(2.0), pr, tw(2.0))))
+      .padding(view::Live::Is((pl, py, pr, py)))
       let t = ui::field(
         inner,
         field,

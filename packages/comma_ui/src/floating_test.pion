@@ -483,3 +483,28 @@ test "menu of several choices (PeoplePicker's `selectionMode=\"multiple\"`): a r
   debug_assert(!open.get(), "a press outside closes it")
   t.dispose()
 }
+
+test "dialog: a caller's panel ground in place of bg-popup-primary" {
+  for dark in [false, true] {
+    let wash = if dark { 0x202124FFL } else { 0xFBFBFCFFL }
+    let own = signals::signal(true)
+    let made = signals::signal(true)
+    let t = layered(fn(_p : view::View, layer : Layer) {
+      dialog_node(layer, own, fn() { "Plain ground" })
+    })
+    set_dark(Some(dark))
+    t.run_shown(600.0)
+    let d = t.get(view::Role::Dialog, label="Plain ground").rect
+    debug_assert(drawn_in(t, d, fn(x) { x.ground == colors().bg_popup_primary }) is Some(_), "unset: bg-popup-primary")
+    t.dispose()
+    let t = layered(fn(_p : view::View, layer : Layer) {
+      dialog_node(layer, made, fn() { "Own ground" }, ground=fn() { wash })
+    })
+    set_dark(Some(dark))
+    t.run_shown(600.0)
+    let d = t.get(view::Role::Dialog, label="Own ground").rect
+    debug_assert(drawn_in(t, d, fn(x) { x.ground == wash }) is Some(_), "the caller's ground")
+    debug_assert(drawn_in(t, d, fn(x) { x.ground == colors().bg_popup_primary }) is None, "and not the popup's")
+    t.dispose()
+  }
+}

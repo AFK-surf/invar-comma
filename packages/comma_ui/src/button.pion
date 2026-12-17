@@ -297,7 +297,9 @@ fn is_link(h : Hierarchy) -> Bool {
 /// (Central's placeholder where none); `dot` the success dot before its words (dotLeading); `disabled` while it cannot
 /// be pressed; `adornment` made after its trailing icon (adornmentTrailing). A caller's own class on it
 /// (`h-[…] text-xs [&_.comma-icon-slot]:size-3.5`) as `height`, `words` and `icon_side`; `words_shown` drawn in place
-/// of `label`, which it is still read out as (a shorter word over its `aria-label`). The node.
+/// of `label`, which it is still read out as (a shorter word over its `aria-label`). `rest_ground`, `hover_ground`,
+/// `rest_ink`, `hover_ink` and `ring_ink`: its ground and words at rest and under the hand and its focus ring's colour in
+/// place of its hierarchy's (a neutral ink primary); disabled, it keeps its hierarchy's disabled look. The node.
 pub fn button_node(
   parent : view::View,
   label : () -> String,
@@ -320,6 +322,9 @@ pub fn button_node(
   corner? : Double,
   spins~ : Bool = false,
   rest_ink? : () -> Int64,
+  rest_ground? : () -> Int64,
+  hover_ink? : () -> Int64,
+  ring_ink? : () -> Int64,
 ) -> view::View {
   let is_disabled = match disabled {
     Some(d) => d
@@ -391,8 +396,11 @@ pub fn button_node(
         let c = colors()
         let (rest0, on0) = button_looks(hierarchy, c)
         // (`--comma-button-hover-bg` set by the caller: the ground under the hand, none at rest)
+        // (a solid hierarchy's edge is its ground's own colour: a caller's ground takes the edge along, never leaving a
+        // brand hairline round a neutral one)
+        let solid = hierarchy == Hierarchy::Primary || hierarchy == Hierarchy::Destructive
         let (rest, on) = match hover_ground {
-          Some(hg) => ((alpha(hg(), 0.0), rest0.1, rest0.2), (hg(), on0.1, on0.2))
+          Some(hg) => ((alpha(hg(), 0.0), rest0.1, rest0.2), (hg(), if solid { hg() } else { on0.1 }, on0.2))
           None => (rest0, on0)
         }
         // (a caller's own words colour at rest, its hierarchy's under the hand: a `text-quaternary` className beside
@@ -400,6 +408,16 @@ pub fn button_node(
         let rest = match rest_ink {
           Some(ri) => (rest.0, rest.1, ri())
           None => rest
+        }
+        // (a caller's own accent, e.g. a neutral ink button: its ground at rest and its words under the hand, each in
+        // place of its hierarchy's; the disabled look stays the hierarchy's)
+        let rest = match rest_ground {
+          Some(rg) => (rg(), if solid { rg() } else { rest.1 }, rest.2)
+          None => rest
+        }
+        let on = match hover_ink {
+          Some(hi) => (on.0, on.1, hi())
+          None => on
         }
         let h = hand_shown()
         let o = off_shown()
@@ -514,7 +532,10 @@ pub fn button_node(
         // (adornmentTrailing: wider than a glyph, after it, e.g. a dialog's shortcut keycap)
         adornment(v)
       }
-      ring_node(v, ink=hierarchy.ring())
+      match ring_ink {
+        Some(ri) => { let _ = v.focus_ring(view::Live::By(fn() { Some((focus_ring_width(), 0.0, ri())) })) }
+        None => ring_node(v, ink=hierarchy.ring())
+      }
     })
   }
   if !has_disabled {

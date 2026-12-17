@@ -302,7 +302,9 @@ pub fn segmented_button_group_node(
   label~ : String = "",
   ancestor_scale~ : () -> (Double, Double) = fn() { (1.0, 1.0) },
   dark? : Bool,
+  track_ground? : () -> Int64,
 ) -> SegmentedTrack {
+  // (`track_ground`: the track's ground in place of its theme's, as on a toolbar that sets its own)
   // (`dark`: drawn in the dark theme's colours whatever the window is, as on a media preview's dark ground)
   let cs = fn() { match dark { Some(true) => dark_colors(); _ => colors() } }
   let dk = fn() { match dark { Some(true) => true; _ => is_dark() } }
@@ -313,7 +315,7 @@ pub fn segmented_button_group_node(
     let _ = outer.row(.Is(true))
     made.v = Some(segmented_control_node(outer, fn() { label }, fn() { chosen.get() }, fn(i : Int) { cause(fn() { chosen.set(i) }) },
       fn(i : Int) { i.to_string() }, ancestor_scale~, dark?=match dark { Some(true) => Some(true), _ => None },
-      indicator_ground=fill, indicator_shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
+      track_ground?=track_ground, indicator_ground=fill, indicator_shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
       fn(g, rg, seg) {
         let mut i = 0
         while i < labels.length() {
