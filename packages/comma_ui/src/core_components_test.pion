@@ -204,3 +204,29 @@ test "sidebar row lights under the pointer and holds the active ground" {
     t.dispose()
   }
 }
+
+test "sidebar row decoration dresses the caller's own node" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let active = signals::signal(false)
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      let _ = p.box(fn(b) {
+        let _ = b.width(.Is(Some(120.0))).height(.Is(Some(32.0)))
+        nodes.push(sidebar_row_decorate(b, active=fn() { active.get() }, radius=8.0))
+      })
+    }, dark~)
+    t.run_shown(50.0)
+    let r = nodes[0].rect()
+    debug_assert(nodes[0].kids().length() == 0 && r.2 == 120.0 && r.3 == 32.0, "no box of its own")
+    debug_assert((chrome_ground(t, r) & 0xFFL) == 0L, "nothing at rest")
+    t.move_to(r.0 + 10.0, r.1 + 10.0)
+    t.run_shown(400.0)
+    debug_assert(chrome_ground(t, r) == c.bg_secondary, "hover")
+    t.move_to(r.0 + 400.0, r.1 + 300.0)
+    active.set(true)
+    t.run_shown(400.0)
+    debug_assert(chrome_ground(t, r) == c.bg_quaternary && drawn_in(t, r, fn(d) { d.radius == 8.0 }) is Some(_), "active")
+    t.dispose()
+  }
+}
