@@ -509,3 +509,93 @@ test "Cycle 16 parity: lazy disabled_cursor_overlay, flattened button_node & che
   debug_assert(!t.wanted_after().is_finite(), "Cycle 16 controls settle to 0 FPS: why=\{t.wanted_why()}")
   t.dispose()
 }
+
+test "button: a caller's neutral ink grounds, hover words and focus ring; disabled keeps its hierarchy's look" {
+  for dark in [false, true] {
+    let ink = if dark { 0xF4F4F5FFL } else { 0x18191BFFL }
+    let ink_hover = if dark { 0xE4E4E7FFL } else { 0x2E3035FFL }
+    let words = if dark { 0x18191BFFL } else { 0xFFFFFFFFL }
+    let words_hover = if dark { 0x27272AFFL } else { 0xF4F4F5FFL }
+    let ring = 0x71717A66L
+    let t = case(fn(p : view::View) {
+      let _ = button_node(p, fn() { "Neutral" }, fn() { () }, rest_ground=fn() { ink }, hover_ground=fn() { ink_hover }, rest_ink=fn() { words }, hover_ink=fn() { words_hover }, ring_ink=fn() { ring })
+      let _ = button_node(p, fn() { "NeutralOff" }, fn() { () }, rest_ground=fn() { ink }, hover_ground=fn() { ink_hover }, rest_ink=fn() { words }, hover_ink=fn() { words_hover }, ring_ink=fn() { ring }, disabled=fn() { true })
+      let _ = button_node(p, fn() { "Brand" }, fn() { () })
+    }, dark~)
+    t.run_shown(50.0)
+    let c = colors()
+    let r = rect_of(t, view::Role::Button, "Neutral")
+    debug_assert(chrome_ground(t, r) == ink, "the caller's ground at rest")
+    let edge_of = fn(rr : (Double, Double, Double, Double)) -> Int64 {
+      match drawn_in(t, rr, fn(d) { d.edge.0 > 0.0 }) {
+        Some(d) => d.edge.1
+        None => 0L
+      }
+    }
+    debug_assert(edge_of(r) == ink && edge_of(r) != c.button_primary_border, "the edge follows the caller's ground at rest")
+    debug_assert(drawn_in(t, r, fn(d) { d.words == "Neutral" && d.ink == words }) is Some(_), "the caller's words at rest")
+    debug_assert(chrome_ground(t, rect_of(t, view::Role::Button, "Brand")) == c.button_primary_bg, "unset: primary's own ground")
+    let off = rect_of(t, view::Role::Button, "NeutralOff")
+    debug_assert(chrome_ground(t, off) == c.bg_disabled, "disabled: primary's disabled ground")
+    debug_assert(drawn_in(t, off, fn(d) { d.words == "NeutralOff" && d.ink == c.text_disabled }) is Some(_), "disabled: primary's disabled words")
+    debug_assert(edge_of(off) == c.border_secondary, "disabled: primary's disabled edge")
+    t.move_to(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+    t.run_shown(400.0)
+    debug_assert(chrome_ground(t, r) == ink_hover, "the caller's ground under the hand")
+    debug_assert(edge_of(r) == ink_hover && edge_of(r) != c.button_primary_border_hover, "the edge follows the caller's ground under the hand")
+    debug_assert(drawn_in(t, r, fn(d) { d.words == "Neutral" && d.ink == words_hover }) is Some(_), "the caller's words under the hand")
+    t.move_to(r.0 + 600.0, r.1 + 400.0)
+    t.run_shown(400.0)
+    debug_assert(chrome_ground(t, r) == ink, "back to the caller's ground at rest")
+    t.tab()
+    t.run_shown(50.0)
+    debug_assert(drawn_in(t, r, fn(d) { d.ring.0 > 0.0 && d.ring.2 == ring }) is Some(_), "the caller's focus ring")
+    t.tab()
+    t.run_shown(50.0)
+    let b = rect_of(t, view::Role::Button, "Brand")
+    debug_assert(drawn_in(t, b, fn(d) { d.ring.0 > 0.0 && d.ring.2 == focus_ink_brand() }) is Some(_), "unset: the brand focus ring")
+    t.dispose()
+  }
+}
+
+test "checkbox and toggle: a caller's neutral checked ground, check and knob inks and focus ring" {
+  for dark in [false, true] {
+    let ground = if dark { 0xF4F4F5FFL } else { 0x18191BFFL }
+    let mark = if dark { 0x18191BFFL } else { 0xFAFAFAFFL }
+    let ring = 0x71717A66L
+    let checked = signals::signal(true)
+    let switched = signals::signal(true)
+    let t = case(fn(p : view::View) {
+      let _ = check_node(p, fn() { checked.get() }, fn(v : Bool) { checked.set(v) }, fn() { "Neutral check" }, checked_ground=fn() { ground }, checked_ink=fn() { mark }, focus_ink=fn() { ring })
+      let _ = toggle_node(p, fn() { switched.get() }, fn(v : Bool) { switched.set(v) }, fn() { "Neutral switch" }, checked_ground=fn() { ground }, checked_knob_ink=fn() { mark }, focus_ink=fn() { ring })
+      let _ = check_node(p, fn() { true }, fn(_v : Bool) { () }, fn() { "Brand check" })
+      let _ = toggle_node(p, fn() { true }, fn(_v : Bool) { () }, fn() { "Brand switch" })
+    }, dark~)
+    t.run_shown(400.0)
+    let c = colors()
+    let ck = rect_of(t, view::Role::Checkbox, "Neutral check")
+    debug_assert(drawn_in(t, ck, fn(d) { d.ground == ground }) is Some(_), "the caller's checked ground")
+    debug_assert(drawn_in(t, ck, fn(d) { d.tint == mark }) is Some(_), "the caller's check ink")
+    let bk = rect_of(t, view::Role::Checkbox, "Brand check")
+    debug_assert(drawn_in(t, bk, fn(d) { d.ground == c.bg_brand_solid }) is Some(_), "unset: the brand's checked ground")
+    debug_assert(drawn_in(t, bk, fn(d) { d.tint == c.text_white }) is Some(_), "unset: a white check")
+    let sw = rect_of(t, view::Role::Switch, "Neutral switch")
+    debug_assert(drawn_in(t, sw, fn(d) { d.ground == ground }) is Some(_), "the caller's track while on")
+    debug_assert(drawn_in(t, sw, fn(d) { d.ground == mark }) is Some(_), "the caller's knob while on")
+    let bs = rect_of(t, view::Role::Switch, "Brand switch")
+    debug_assert(drawn_in(t, bs, fn(d) { d.ground == c.bg_brand_solid }) is Some(_), "unset: the brand's track")
+    debug_assert(drawn_in(t, bs, fn(d) { d.ground == c.fg_white }) is Some(_), "unset: a white knob")
+    t.tab()
+    t.run_shown(50.0)
+    debug_assert(drawn_in(t, ck, fn(d) { d.ring.0 > 0.0 && d.ring.2 == ring }) is Some(_), "the checkbox's focus ring in the caller's ink")
+    t.tab()
+    t.run_shown(50.0)
+    debug_assert(drawn_in(t, sw, fn(d) { d.ring.0 > 0.0 && d.ring.2 == ring }) is Some(_), "the toggle's focus ring in the caller's ink")
+    switched.set(false)
+    t.run_shown(600.0)
+    debug_assert(drawn_in(t, sw, fn(d) { d.ground == c.bg_toggle }) is Some(_), "off: the track's own ground")
+    debug_assert(drawn_in(t, sw, fn(d) { d.ground == c.fg_white }) is Some(_), "off: the knob eases back to white")
+    debug_assert(drawn_in(t, sw, fn(d) { d.ground == mark }) is None, "off: none of the caller's knob ink left")
+    t.dispose()
+  }
+}

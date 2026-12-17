@@ -228,3 +228,30 @@ test "input_field_node wraps long hint text across multiple lines within field w
   debug_assert(hint_w <= 241.0, "wrapped hint stays within input_field_node width (got w=\{hint_w})")
   t.dispose()
 }
+
+test "input: a caller's height sets the frame's, its words and side room kept to its size" {
+  for dark in [false, true] {
+    let tall = ui::Field::new()
+    let short = ui::Field::new()
+    let frames : Array[view::View] = []
+    let t = case(fn(p : view::View) {
+      for item in [(tall, "Default", None), (short, "Toolbar", Some(32.0))] {
+        let (f, l, h) = item
+        let _ = p.box(fn(w : view::View) {
+          let _ = w.width(view::Live::Is(Some(240.0)))
+          frames.push(w)
+          let _ = input_node(w, f, label=l, placeholder=l, size=ControlSize::ControlSm, height?=h)
+        })
+      }
+    }, dark~)
+    t.run_shown(50.0)
+    debug_assert((frames[0].rect().3 - 36.0).abs() < 0.01, "unset: sm is 36 high: \{frames[0].rect().3}")
+    debug_assert((frames[1].rect().3 - 32.0).abs() < 0.01, "height 32: \{frames[1].rect().3}")
+    let a = t.get(view::Role::TextField, label="Default").rect
+    let b = t.get(view::Role::TextField, label="Toolbar").rect
+    debug_assert((a.0 - frames[0].rect().0 - 12.0).abs() < 0.01 && (b.0 - frames[1].rect().0 - 12.0).abs() < 0.01, "sm's px-3 kept")
+    debug_assert(b.1 >= frames[1].rect().1 - 0.01 && b.1 + b.3 <= frames[1].rect().1 + 32.01, "its line within the 32 frame: \{b.1},\{b.3}")
+    debug_assert((b.3 - a.3).abs() < 0.01, "the same line as unset: \{a.3} vs \{b.3}")
+    t.dispose()
+  }
+}

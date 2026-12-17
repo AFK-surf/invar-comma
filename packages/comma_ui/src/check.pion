@@ -39,8 +39,17 @@ fn label_column(v : view::View, label : () -> String, hint : String, small~ : Bo
 /// CheckboxBase's look in `b`: a box (sm `size-4 rounded-xs`, md `size-5 rounded-md`) on `bg-main-panel-bg` in
 /// `border-menu-primary` with `shadow-xs`, `bg-brand-solid` with no border while on (120 ms feedback-in, smooth-out);
 /// its glyph (check-large, minus while `mixed`) inset to the design's 12px frame at a 1.67 stroke, coming from 0.65
-/// and 0 opacity over press-recoil; the disabled fill in every state.
-pub fn check_look(b : view::View, on : () -> Bool, mixed : () -> Bool, disabled : () -> Bool, size : ControlSize) -> Unit {
+/// and 0 opacity over press-recoil; the disabled fill in every state. `checked_ground` and `checked_ink`: the box's
+/// ground and its glyph's colour while on in place of `bg-brand-solid` and white (a neutral ink control).
+pub fn check_look(
+  b : view::View,
+  on : () -> Bool,
+  mixed : () -> Bool,
+  disabled : () -> Bool,
+  size : ControlSize,
+  checked_ground~ : () -> Int64 = fn() { colors().bg_brand_solid },
+  checked_ink~ : () -> Int64 = fn() { colors().text_white },
+) -> Unit {
   let side = if size == ControlSize::ControlSm { tw(4.0) } else { tw(5.0) }
   let corner = if size == ControlSize::ControlSm { comma_tokens::radius_xs } else { comma_tokens::radius_md }
   let filled = fn() { on() || mixed() }
@@ -58,7 +67,7 @@ pub fn check_look(b : view::View, on : () -> Bool, mixed : () -> Bool, disabled 
       fn() { corner },
       fn() {
         let c = colors()
-        if disabled() { c.bg_disabled } else { mix(c.bg_brand_solid, fill.shown(x), c.main_panel_bg) }
+        if disabled() { c.bg_disabled } else { mix(checked_ground(), fill.shown(x), c.main_panel_bg) }
       },
       edge=fn() {
         let c = colors()
@@ -83,8 +92,7 @@ pub fn check_look(b : view::View, on : () -> Bool, mixed : () -> Bool, disabled 
         let _ = x.box(fn(g : view::View) -> Unit {
           let _ = g.over(view::Live::Is(true)).points(view::Live::Is(false)).lines_up(view::Live::Is(Some(view::Along::Middle))).lies_along(view::Live::Is(view::Lies::Middle))
           let n = icon_check_node(g, icon, frame, fn() {
-            let c = colors()
-            if disabled() { c.fg_disabled } else { c.text_white }
+            if disabled() { colors().fg_disabled } else { checked_ink() }
           })
           let _ = n
           .scale(view::Live::By(fn() { 0.65 + 0.35 * e.shown(g) }))
@@ -122,6 +130,8 @@ fn icon_check_node(parent : view::View, icon : comma_icons::Icon, side : Double,
 /// When `lazy_look` is given (e.g. hidden-until-hover row checkboxes), the lightweight `headless::toggle` semantics
 /// and focus shell with exact `side x side` bounds is mounted immediately, while `check_look` (shadows, borders,
 /// animations, and SVG glyphs) is deferred until `lazy_look() || on() || mixed() || v.focus_shown()` first holds.
+/// `checked_ground`, `checked_ink` and `focus_ink`: its box's ground and glyph while on and its focus ring's colour in
+/// place of the brand's.
 pub fn check_node(
   parent : view::View,
   on : () -> Bool,
@@ -137,6 +147,9 @@ pub fn check_node(
   lazy_look~ : Option[() -> Bool] = None,
   loc~ : String = "",
   focus_ring~ : Bool = true,
+  checked_ground~ : () -> Int64 = fn() { colors().bg_brand_solid },
+  checked_ink~ : () -> Int64 = fn() { colors().text_white },
+  focus_ink~ : () -> Int64 = fn() { focus_ink_brand() },
 ) -> view::View {
   let side = if size == ControlSize::ControlSm { tw(4.0) } else { tw(5.0) }
   headless::toggle(made_for=loc, parent, headless::ToggleKind::Checkbox, label, on, turn, disabled=disabled, mixed=mixed, fn(v : view::View, _t : headless::Toggle) -> Unit {
@@ -147,10 +160,10 @@ pub fn check_node(
     .cursor(view::Live::By(fn() { interactive_cursor(disabled~) }))
     let corner = if size == ControlSize::ControlSm { comma_tokens::radius_xs } else { comma_tokens::radius_md }
     let draw = fn(c : view::View) -> Unit {
-      check_look(c, on, mixed, disabled, size)
+      check_look(c, on, mixed, disabled, size, checked_ground~, checked_ink~)
       let _ = c.radius(.Is(corner))
       if focus_ring {
-        let _ = c.ring(.By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink_brand()) } else { (0.0, 0.0, 0L) } }))
+        let _ = c.ring(.By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink()) } else { (0.0, 0.0, 0L) } }))
       }
     }
     let mount = fn(c : view::View) -> Unit {
@@ -311,7 +324,9 @@ pub fn check_group_node(parent : view::View, options : Array[(String, String)], 
 /// w-11`, knob 20 inset 2): the track `bg-toggle` or `bg-brand-solid` (state-change, surface-smooth-out), darkened
 /// under the pointer by `alpha-black-10`; its white `shadow-sm` knob travels by its two edges, the trailing one lagging
 /// a quarter of feedback-in so it stretches the way it goes, and leans 2px that way under the pointer; half seen over
-/// `under` (the ground it lies on) while disabled. Read out a switch named `label`. The node.
+/// `under` (the ground it lies on) while disabled. Read out a switch named `label`. `checked_ground`, `checked_knob_ink`
+/// and `focus_ink`: the track's ground and the knob's colour while on and the focus ring's colour in place of
+/// `bg-brand-solid`, white and the brand's. The node.
 pub fn toggle_node(
   parent : view::View,
   on : () -> Bool,
@@ -323,6 +338,9 @@ pub fn toggle_node(
   disabled~ : () -> Bool = fn() { false },
   under~ : () -> Int64 = fn() { colors().bg_primary },
   slim~ : Bool = false,
+  checked_ground~ : () -> Int64 = fn() { colors().bg_brand_solid },
+  checked_knob_ink? : () -> Int64,
+  focus_ink~ : () -> Int64 = fn() { focus_ink_brand() },
 ) -> view::View {
   // (ToggleBase.tsx trackStyles: default sm `h-5 w-9` knob 16 inset 2, md `h-6 w-11` knob 20 inset 2; slim sm `h-4 w-8`
   // knob 16 inset 0, md `h-5.5 w-9` knob 18 inset 2)
@@ -394,7 +412,7 @@ pub fn toggle_node(
       .edge(view::Live::By(hairline))
       .ground(view::Live::By(fn() {
         let c = colors()
-        let track = mix(c.bg_brand_solid, fill.shown(v), c.bg_toggle)
+        let track = mix(checked_ground(), fill.shown(v), c.bg_toggle)
         // (the hover's `--color-alpha-black-10` laid over the track: its colour at its own alpha × how far in it is)
         let over = comma_tokens::palette_alpha_black10
         dimmed(mix(alpha(over, 1.0), hand.shown(v) * ((over & 0xFFL).to_double() / 255.0), track))
@@ -411,7 +429,15 @@ pub fn toggle_node(
           view::GroundShape::{ dx: l - near, dy: 0.0, dw: (r - l) - knob, dh: 0.0, corners: Some((knob / 2.0, knob / 2.0, knob / 2.0, knob / 2.0)) }
         }))
         .radius(view::Live::Is(knob / 2.0))
-        .ground(view::Live::By(fn() { dimmed(if disabled() { colors().toggle_button_fg_disabled } else { colors().fg_white }) }))
+        .ground(view::Live::By(fn() {
+          let c = colors()
+          // (`checked_knob_ink`: the knob's colour while on, coming in with the track's fill)
+          let rest = match checked_knob_ink {
+            Some(ink) => mix(ink(), fill.shown(v), c.fg_white)
+            None => c.fg_white
+          }
+          dimmed(if disabled() { c.toggle_button_fg_disabled } else { rest })
+        }))
         .edge(view::Live::By(hairline))
         .shadow(view::Live::By(fn() {
           // (`shadow-sm`; slim's `shadow-xs` after it)
@@ -421,7 +447,7 @@ pub fn toggle_node(
         }))
       })
       // (the focus ring round the track while the keyboard's focus is on the toggle: `shadow-focus-brand`)
-      let _ = v.ring(view::Live::By(fn() { if row.focus_shown() { (focus_ring_width(), 0.0, focus_ink_brand()) } else { (0.0, 0.0, 0L) } }))
+      let _ = v.ring(view::Live::By(fn() { if row.focus_shown() { (focus_ring_width(), 0.0, focus_ink()) } else { (0.0, 0.0, 0L) } }))
     })
     if show_label {
       label_column(row, label, hint)

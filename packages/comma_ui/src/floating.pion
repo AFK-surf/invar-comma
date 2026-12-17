@@ -958,8 +958,9 @@ pub fn popup_node(layer : Layer, anchor : view::View, open : signals::Signal[Boo
 /// (`isDismissable={false}`: only its own actions close it, the scrim taking presses and closing nothing; `dismiss_while`:
 /// the scrim and Escape close it only while it holds, as `isDismissable={!pending}`). Read out a dialog named `title`.
 /// `owner`: what it belongs to, the dialog let go with it (a part of a page or a conversation made again and again,
-/// never one left in the layer for each time it was made); none, it lives as long as the layer.
-pub fn dialog_node(layer : Layer, open : signals::Signal[Bool], title : () -> String, description~ : () -> String = fn() { "" }, body~ : (view::View) -> Unit = fn(_v : view::View) { () }, actions~ : (view::View) -> Unit = fn(_v : view::View) { () }, width~ : Double = comma_tokens::dialog_width_default, dismissable~ : Bool = true, dismiss_while~ : () -> Bool = fn() { true }, owner? : view::View) -> Unit {
+/// never one left in the layer for each time it was made); none, it lives as long as the layer. `ground`: the panel's
+/// ground in place of `bg-popup-primary`.
+pub fn dialog_node(layer : Layer, open : signals::Signal[Bool], title : () -> String, description~ : () -> String = fn() { "" }, body~ : (view::View) -> Unit = fn(_v : view::View) { () }, actions~ : (view::View) -> Unit = fn(_v : view::View) { () }, width~ : Double = comma_tokens::dialog_width_default, dismissable~ : Bool = true, dismiss_while~ : () -> Bool = fn() { true }, owner? : view::View, ground~ : () -> Int64 = fn() { colors().bg_popup_primary }) -> Unit {
   let close = fn() { if dismissable && signals::untracked(dismiss_while) { cause(fn() { open.set(false) }) } }
   // (with an owner, in a box of the layer's own that lives with it (not a page's scoped holder: what the dialog opens
   // floats over it in the layer, as it always has); else in the layer itself, as long as the window)
@@ -1026,7 +1027,7 @@ pub fn dialog_node(layer : Layer, open : signals::Signal[Bool], title : () -> St
         .gap(view::Live::Is(comma_tokens::space_2xl))
         .padding(view::Live::Is((comma_tokens::space_xl, comma_tokens::space_xl, comma_tokens::space_xl, comma_tokens::space_xl)))
         .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=title())) }))
-        panel_look(p, e, comma_tokens::radius_xl, fn() { colors().bg_popup_primary }, fn() { elevation(comma_tokens::shadow_md, comma_tokens::shadow_dark_md) }, from=0.97)
+        panel_look(p, e, comma_tokens::radius_xl, ground, fn() { elevation(comma_tokens::shadow_md, comma_tokens::shadow_dark_md) }, from=0.97)
         // (its ground whole before its words come, going after them: never its words over the page's)
         let _ = p.alpha(view::Live::By(fn() { ground_share(e.shown(p)) }))
         let words = fn(v : view::View) { let _ = v.alpha(view::Live::By(fn() { words_share(e.shown(p)) })) }

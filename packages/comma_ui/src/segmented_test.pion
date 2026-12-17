@@ -115,3 +115,22 @@ test "segmented_button_group_node: snaps on mount, glides smoothly on selection 
   t.dispose()
   ui::set_motion_chosen(None)
 }
+
+test "segmented_button_group_node: a caller's track ground in place of its theme's" {
+  for dark in [false, true] {
+    let wash = 0x11223344L
+    let a = signals::signal(0)
+    let b = signals::signal(0)
+    let t = case(fn(p : view::View) {
+      let _ = segmented_button_group_node(p, ["One", "Two"], a, label="Own")
+      let _ = segmented_button_group_node(p, ["One", "Two"], b, label="Toolbar", track_ground=fn() { wash })
+    }, dark~)
+    t.run_shown(100.0)
+    let c = colors()
+    let own = t.get(view::Role::RadioGroup, label="Own").rect
+    let bar = t.get(view::Role::RadioGroup, label="Toolbar").rect
+    debug_assert(chrome_ground(t, own) == (if dark { c.bg_secondary } else { c.bg_quaternary }), "unset: the theme's track")
+    debug_assert(chrome_ground(t, bar) == wash, "the caller's track")
+    t.dispose()
+  }
+}
