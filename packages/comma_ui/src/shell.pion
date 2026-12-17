@@ -154,13 +154,20 @@ pub fn sidebar_row_node(
 }
 
 ///|
-/// A sidebar row's look on `v` itself (no box of its own): `radius` corners, the `bg_quaternary` ground while `active`,
-/// else `bg_secondary` easing in under the pointer. For a caller's own button node. `v`.
-pub fn sidebar_row_decorate(v : view::View, active~ : () -> Bool = fn() { false }, radius~ : Double = comma_tokens::radius_xl) -> view::View {
+/// A sidebar row's look on `v` itself (no box of its own): `radius` corners, the `active_ground` (`bg_quaternary`) while
+/// `active`, else the `hover_ground` (`bg_secondary`) easing in under the pointer; a see-through `hover_ground` keeps its
+/// own opacity at full. For a caller's own button node. `v`.
+pub fn sidebar_row_decorate(
+  v : view::View,
+  active~ : () -> Bool = fn() { false },
+  radius~ : Double = comma_tokens::radius_xl,
+  hover_ground~ : () -> Int64 = fn() { colors().bg_secondary },
+  active_ground~ : () -> Int64 = fn() { colors().bg_quaternary },
+) -> view::View {
   let hand = eased_by(v, fn() { lit(v, fn() { true }) }, comma_tokens::ms_state_change, comma_tokens::ease_smooth_out)
   v
   .radius(view::Live::Is(radius))
-  .ground(view::Live::By(fn() { let c = colors(); if active() { c.bg_quaternary } else { alpha(c.bg_secondary, hand.shown(v)) } }))
+  .ground(view::Live::By(fn() { if active() { active_ground() } else { alpha(hover_ground(), hand.shown(v)) } }))
 }
 
 ///|
