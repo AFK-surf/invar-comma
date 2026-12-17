@@ -80,8 +80,8 @@ test "slider control: toast action updates its visible and accessible name in pl
 test "slider control: stops mark each position under the thumb, inked by the fill" {
   for dark in [false, true] {
     let c = colors_at(dark)
-    let filled = alpha(c.text_white, 0.65)
-    let bare = alpha(c.text_tertiary, 0.45)
+    let filled = alpha(c.text_white, 0.30)
+    let bare = alpha(c.text_tertiary, 0.28)
     let v = signals::signal(50.0)
     let t = case(fn(p) {
       let _ = slider_control_node(p, fn() { v.get() }, fn(n) { v.set(n) }, fn() { "Plain" }, width=200.0)

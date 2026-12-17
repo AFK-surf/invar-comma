@@ -42,13 +42,14 @@ pub fn choice_toggle(options : Array[ChoiceOption], value : Array[String], id : 
   out
 }
 
-/// A card holding choices: a raised ground in an outline of `border-primary`, its `level` shadow.
+/// A card holding choices (agent-card.css): a `bg-popup-secondary` ground in an outline of `border-primary`, its
+/// `level` shadow (`shadow-sm`).
 pub fn choice_card_decorate(
   v : view::View,
   radius~ : Double = comma_tokens::radius_2xl,
-  ground~ : () -> Int64 = fn() { colors().bg_primary },
+  ground~ : () -> Int64 = fn() { colors().bg_popup_secondary },
   edge_color~ : () -> Int64 = fn() { colors().border_primary },
-  level~ : Elevation = Xs,
+  level~ : Elevation = Sm,
 ) -> view::View {
   host_surface_decorate(v, level~, ground~, edge_w=comma_tokens::border_width_default, edge_color~, radius~)
 }
@@ -56,8 +57,16 @@ pub fn choice_card_decorate(
 /// A choice row's paint (choice-list.css `.comma-choice-list-option`): `bg-popup-secondary`, `bg-secondary` while
 /// `active` (under the pointer, the keys on it), `bg-quaternary` while `picked`, eased over feedback-in; an inset
 /// `border-primary` outline, a gray focus ring while the keys are on it, `opacity 0.6` and the not-allowed cursor while
-/// `disabled`.
-pub fn choice_row_decorate(v : view::View, active : () -> Bool, picked : () -> Bool, disabled~ : () -> Bool = fn() { false }, radius~ : Double = comma_tokens::radius_lg) -> view::View {
+/// `disabled`. Not `bordered` (a row inside a choice card, which is the outline): no ground at rest and no outline,
+/// only the `bg-secondary` and `bg-quaternary` grounds easing in.
+pub fn choice_row_decorate(
+  v : view::View,
+  active : () -> Bool,
+  picked : () -> Bool,
+  disabled~ : () -> Bool = fn() { false },
+  radius~ : Double = comma_tokens::radius_lg,
+  bordered~ : Bool = true,
+) -> view::View {
   let hand = eased_by(v, fn() { active() && !disabled() }, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
   let pick = eased_by(v, picked, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
   let _ = v
@@ -67,8 +76,9 @@ pub fn choice_row_decorate(v : view::View, active : () -> Bool, picked : () -> B
   .ring(view::Live::By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink_gray()) } else { (0.0, 0.0, 0L) } }))
   face(v, fn() { radius }, fn() {
     let c = colors()
-    mix(c.bg_quaternary, pick.shown(v), mix(c.bg_secondary, hand.shown(v), c.bg_popup_secondary))
-  }, edge=fn() { (comma_tokens::border_width_default, colors().border_primary) })
+    let rest = if bordered { c.bg_popup_secondary } else { 0L }
+    mix(c.bg_quaternary, pick.shown(v), mix(c.bg_secondary, hand.shown(v), rest))
+  }, edge=fn() { if bordered { (comma_tokens::border_width_default, colors().border_primary) } else { (0.0, 0L) } })
   v
 }
 
