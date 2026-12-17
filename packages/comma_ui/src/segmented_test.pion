@@ -1,5 +1,6 @@
 // Unit tests for SegmentedIndicator sliding motion and ancestor-scale geometry (#7086 + #7356).
 
+import "comma_tokens"
 import "signals"
 import "ui"
 import "view"
@@ -133,4 +134,85 @@ test "segmented_button_group_node: a caller's track ground in place of its theme
     debug_assert(chrome_ground(t, bar) == wash, "the caller's track")
     t.dispose()
   }
+}
+
+// (a segmented group in a 412-wide, 160-high holder laid `across` (a row) or not (a column), lining what it holds up at
+// its start; the tester and its track's handle)
+fn seg_stretch_tree(across : Bool, stretch : Bool, chosen : signals::Signal[Int], wide~ : signals::Signal[Double] = signals::signal(412.0)) -> (ui::Tester, SegmentedTrack) {
+  let seg_ref : signals::Ref[Option[SegmentedTrack]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.padding(view::Live::Is((16.0, 16.0, 16.0, 16.0)))
+    let _ = root.box(fn(holder : view::View) -> Unit {
+      let _ = holder.row(view::Live::Is(across)).width(view::Live::By(fn() { Some(wide.get()) })).height(view::Live::Is(Some(160.0))).lines_up(view::Live::Is(Some(view::Along::Start)))
+      seg_ref.v = Some(segmented_button_group_node(holder, ["All", "Collaborations", "Requests"], chosen, label="Filter", stretch~))
+    })
+  }, w=500.0, h=200.0)
+  t.run_for(100.0)
+  match seg_ref.v {
+    Some(s) => (t, s)
+    None => abort("no track")
+  }
+}
+
+test "segmented_button_group_node stretch: the track as wide as its holder, its items equal, the pill on each in turn" {
+  ui::set_motion_chosen(Some(false))
+  let names = ["All", "Collaborations", "Requests"]
+  for across in [false, true] {
+    let chosen = signals::signal(0)
+    let wide = signals::signal(412.0)
+    let (t, seg) = seg_stretch_tree(across, true, chosen, wide~)
+    let track = t.get(view::Role::RadioGroup, label="Filter").rect
+    let rects : Array[(Double, Double, Double, Double)] = []
+    for n in names {
+      rects.push(t.get(view::Role::Radio, label=n).rect)
+    }
+    debug_assert((track.2 - 412.0).abs() <= 1.0, "across=\{across}: track \{track.2} wide, its holder 412")
+    debug_assert(track.3 < 60.0, "across=\{across}: the track keeps its own height in a 160-high holder: \{track.3}")
+    for r in rects {
+      debug_assert((r.2 - rects[0].2).abs() <= 1.0, "across=\{across}: items equal: \{r.2} vs \{rects[0].2}")
+      debug_assert(r.3 < 60.0, "across=\{across}: an item keeps its own height: \{r.3}")
+    }
+    let last = rects[2]
+    let right_pad = track.0 + track.2 - (last.0 + last.2)
+    debug_assert((right_pad - comma_tokens::space_xxs).abs() <= 1.0, "across=\{across}: the last item ends at the track's padding: \{right_pad}")
+    let ind = seg.indicator_view()
+    for i in [2, 1, 0] {
+      t.click(view::Role::Radio, label=names[i])
+      t.run_for(300.0)
+      let want = t.get(view::Role::Radio, label=names[i]).rect
+      let got = ind.rect()
+      debug_assert(
+        (got.0 - want.0).abs() <= 1.0 && (got.1 - want.1).abs() <= 1.0 && (got.2 - want.2).abs() <= 1.0 && (got.3 - want.3).abs() <= 1.0,
+        "across=\{across}: the pill on \{names[i]}: (\{got.0}, \{got.2}) vs (\{want.0}, \{want.2})",
+      )
+    }
+    // (its holder narrowed: the track, its equal items and the pill on the chosen one follow)
+    wide.set(330.0)
+    t.run_for(100.0)
+    let narrow = t.get(view::Role::RadioGroup, label="Filter").rect
+    let first = t.get(view::Role::Radio, label="All").rect
+    let third = t.get(view::Role::Radio, label="Requests").rect
+    let got = ind.rect()
+    debug_assert((narrow.2 - 330.0).abs() <= 1.0 && (first.2 - third.2).abs() <= 1.0, "across=\{across}: narrowed to \{narrow.2}, items \{first.2} and \{third.2}")
+    debug_assert((got.0 - first.0).abs() <= 1.0 && (got.2 - first.2).abs() <= 1.0, "across=\{across}: the pill follows All: (\{got.0}, \{got.2}) vs (\{first.0}, \{first.2})")
+    t.dispose()
+  }
+  ui::set_motion_chosen(None)
+}
+
+test "segmented_button_group_node unstretched: kept at its labels' widths in the same holder" {
+  ui::set_motion_chosen(Some(false))
+  for across in [false, true] {
+    let chosen = signals::signal(0)
+    let (t, seg) = seg_stretch_tree(across, false, chosen)
+    let track = t.get(view::Role::RadioGroup, label="Filter").rect
+    let all = t.get(view::Role::Radio, label="All").rect
+    let long = t.get(view::Role::Radio, label="Collaborations").rect
+    debug_assert(track.2 < 412.0 - 60.0, "across=\{across}: track \{track.2} its own width, short of 412")
+    debug_assert(long.2 > all.2 + 20.0, "across=\{across}: items at their labels' widths: \{all.2} < \{long.2}")
+    let got = seg.indicator_view().rect()
+    debug_assert((got.0 - all.0).abs() <= 1.0 && (got.2 - all.2).abs() <= 1.0, "across=\{across}: the pill on All")
+    t.dispose()
+  }
+  ui::set_motion_chosen(None)
 }

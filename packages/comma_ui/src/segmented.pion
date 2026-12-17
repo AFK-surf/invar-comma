@@ -271,8 +271,21 @@ pub fn segmented_track_decorate(v : view::View, radius~ : Double = comma_tokens:
   }))
 }
 
+///|
+/// Stretch `v` over what holds it the way it is wide: along a row (grown from nothing, as `View::fill` there), across a
+/// column (as flex's align-self: stretch), followed as what holds it turns; never grown the other way, so a row keeps a
+/// segmented track's own height and a column its own.
+fn seg_stretch_wide(v : view::View) -> Unit {
+  let _ = v
+  .grow(.By(fn() { if v.in_row() { 1.0 } else { 0.0 } }))
+  .basis(.By(fn() { if v.in_row() { Some(0.0) } else { None } }))
+  .fills_across(.By(fn() { !v.in_row() }))
+}
+
 /// Build the indicator before the items. Register each item with the same key used by key_of. The track sits straight
 /// in `parent`, kept at its own width and centred across; `on_view` hands back the track view once it is built.
+/// `stretch`: the track as wide as `parent` instead (its items' widths are theirs to say, as `segmented_button_group_node`'s
+/// equal ones).
 pub fn segmented_control_node[T : Eq](
   parent : view::View,
   label : () -> String,
@@ -288,6 +301,7 @@ pub fn segmented_control_node[T : Eq](
   track_radius~ : Double = comma_tokens::radius_lg,
   dark? : Bool,
   ancestor_scale~ : () -> (Double, Double) = fn() { (1.0, 1.0) },
+  stretch~ : Bool = false,
   loc~ : String = "",
   on_view? : (view::View) -> Unit,
   body : (view::View, headless::RadioGroup[T], SegmentedTrack) -> Unit,
@@ -296,6 +310,7 @@ pub fn segmented_control_node[T : Eq](
   let group = headless::radio_group(parent, label, chosen, pick, made_for=loc, fn(g, rg) {
     let _ = g.row(.Is(true)).gap(.Is(gap)).padding(.Is(padding)).lines_up(.Is(Some(.Middle))).shrink(.Is(0.0))
     let _ = segmented_track_decorate(g, radius=track_radius, ground?=track_ground, dark?=dark)
+    if stretch { seg_stretch_wide(g) }
     let fill = indicator_ground.unwrap_or(fn() {
       let night = match dark { Some(value) => value, None => is_dark() }
       let c = colors_at(night)
@@ -320,7 +335,8 @@ pub fn segmented_control_node[T : Eq](
 ///|
 /// Comma's segmented `ButtonGroup` (`ButtonGroup.tsx` `variant="segmented"`, #7086): a track (`gap-xxs rounded-lg
 /// bg-quaternary p-xxs dark:bg-secondary`) with a single sliding active pill (`rounded-md bg-primary shadow-xs
-/// dark:bg-quaternary`) gliding behind the chosen item.
+/// dark:bg-quaternary`) gliding behind the chosen item. `stretch`: the track as wide as `parent`, its items sharing it
+/// equally (a narrow sheet's or a form's full-width switch); unset, kept at its labels' own widths.
 pub fn segmented_button_group_node(
   parent : view::View,
   labels : Array[String],
@@ -329,6 +345,7 @@ pub fn segmented_button_group_node(
   ancestor_scale~ : () -> (Double, Double) = fn() { (1.0, 1.0) },
   dark? : Bool,
   track_ground? : () -> Int64,
+  stretch~ : Bool = false,
 ) -> SegmentedTrack {
   // (`track_ground`: the track's ground in place of its theme's, as on a toolbar that sets its own)
   // (`dark`: drawn in the dark theme's colours whatever the window is, as on a media preview's dark ground)
@@ -339,8 +356,9 @@ pub fn segmented_button_group_node(
   // (a row box of its own round the track, as ButtonGroup's wrapper)
   let outer = parent.box(fn(outer) {
     let _ = outer.row(.Is(true))
+    if stretch { seg_stretch_wide(outer) }
     made.v = Some(segmented_control_node(outer, fn() { label }, fn() { chosen.get() }, fn(i : Int) { cause(fn() { chosen.set(i) }) },
-      fn(i : Int) { i.to_string() }, ancestor_scale~, dark?=match dark { Some(true) => Some(true), _ => None },
+      fn(i : Int) { i.to_string() }, ancestor_scale~, stretch~, dark?=match dark { Some(true) => Some(true), _ => None },
       track_ground?=track_ground, indicator_ground=fill, indicator_shadow=fn() { elevation(comma_tokens::shadow_xs, comma_tokens::shadow_dark_xs) },
       fn(g, rg, seg) {
         let mut i = 0
@@ -358,6 +376,8 @@ pub fn segmented_button_group_node(
             .padding(view::Live::Is((tw(3.0), tw(1.0), tw(3.0), tw(1.0))))
             .radius(view::Live::Is(comma_tokens::radius_md))
             .cursor(view::Live::By(fn() { interactive_cursor() }))
+            if stretch { let _ = b.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))) }
+            let _ = b
             .ground(view::Live::By(fn() {
               if on() && !seg.is_ready() {
                 fill()
