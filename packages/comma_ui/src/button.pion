@@ -237,16 +237,20 @@ pub fn button_chrome_decorate(
   .shadow_outside(.Is(shadow_outside))
 }
 
-// The hierarchy button also uses this shell, with a layered face and a size-dependent press scale.
-fn button_shell(parent : view::View, label : () -> String, press : (view::View) -> Unit, disabled : () -> Bool, default_on? : () -> Bool, hold? : headless::Hold, loc~ : String = "", body : (view::View, headless::Button) -> Unit) -> view::View {
-  headless::button(made_for=loc, parent, label, press, disabled~, default_on?=default_on, hold?=hold, fn(v, b) {
+// The hierarchy button also uses this shell, with a layered face and a size-dependent press scale. Its node is the
+// outside of the part asked for at `loc`; with `made_for`, it is made at `loc` (a wrapping library's line) for the part
+// asked for at `made_for` (that library's caller), so Tree::source_of gives the pair.
+fn button_shell(parent : view::View, label : () -> String, press : (view::View) -> Unit, disabled : () -> Bool, default_on? : () -> Bool, hold? : headless::Hold, loc~ : String = "", made_for~ : String = "", body : (view::View, headless::Button) -> Unit) -> view::View {
+  let (made_at, part) = source_pair(loc, made_for)
+  headless::button(made_for=part, loc=made_at, parent, label, press, disabled~, default_on?=default_on, hold?=hold, fn(v, b) {
     let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle)))
     body(v, b)
   })
 }
 
 /// A custom button owns its fill and content. Omit pressed for native press feedback.
-/// Bare surfaces may have an outline but never cast a shadow.
+/// Bare surfaces may have an outline but never cast a shadow. `loc` is where it was asked for; a library wrapping it
+/// passes its own line as `loc` and its caller's as `made_for`, and the node is traced to both (Tree::source_of).
 pub fn button_control_node(
   parent : view::View,
   label : () -> String,
@@ -262,9 +266,10 @@ pub fn button_control_node(
   default_on? : () -> Bool,
   hold? : headless::Hold,
   loc~ : String = "",
+  made_for~ : String = "",
   body : (view::View, headless::Button) -> Unit,
 ) -> view::View {
-  button_shell(parent, label, press, disabled, default_on?=default_on, hold?=hold, loc~, fn(v, b) {
+  button_shell(parent, label, press, disabled, default_on?=default_on, hold?=hold, loc~, made_for~, fn(v, b) {
     let _ = v.ground(.By(ground))
     if surface == Surface::Bare {
       let _ = v.radius(.Is(radius))
@@ -297,7 +302,9 @@ fn is_link(h : Hierarchy) -> Bool {
 /// (Central's placeholder where none); `dot` the success dot before its words (dotLeading); `disabled` while it cannot
 /// be pressed; `adornment` made after its trailing icon (adornmentTrailing). A caller's own class on it
 /// (`h-[…] text-xs [&_.comma-icon-slot]:size-3.5`) as `height`, `words` and `icon_side`; `words_shown` drawn in place
-/// of `label`, which it is still read out as (a shorter word over its `aria-label`). `rest_ground`, `hover_ground`,
+/// of `label`, which it is still read out as (a shorter word over its `aria-label`); `trailing_made` given its trailing
+/// icon once made (a disclosure's turn); `held_ground` its ground while pressed (a caller's `:active` background).
+/// `rest_ground`, `hover_ground`,
 /// `rest_ink`, `hover_ink` and `ring_ink`: its ground and words at rest and under the hand and its focus ring's colour in
 /// place of its hierarchy's (a neutral ink primary); disabled, it keeps its hierarchy's disabled look. The node.
 pub fn button_node(
@@ -308,6 +315,7 @@ pub fn button_node(
   size~ : Size = Size::Md,
   leading? : comma_icons::Icon,
   trailing? : comma_icons::Icon,
+  trailing_made~ : (view::View) -> Unit = fn(_v : view::View) { () },
   icon_only~ : Bool = false,
   dot~ : Bool = false,
   disabled? : () -> Bool,
@@ -315,6 +323,7 @@ pub fn button_node(
   adornment~ : (view::View) -> Unit = fn(_v : view::View) { () },
   compact? : (Double, Double),
   hover_ground? : () -> Int64,
+  held_ground? : () -> Int64,
   height? : Double,
   words? : comma_tokens::TypeRole,
   icon_side? : Double,
@@ -392,6 +401,11 @@ pub fn button_node(
           }
         }
       }
+      // (a caller's `:active` ground (`held_ground`), coming over the button state's change as it is pressed)
+      let held_by = match held_ground {
+        Some(_) => Some(eased_by(v, fn() { live() && v.pressed() }, comma_tokens::css_button_state_duration, comma_tokens::css_button_state_easing))
+        None => None
+      }
       let now = fn() -> (Int64, Int64, Int64) {
         let c = colors()
         let (rest0, on0) = button_looks(hierarchy, c)
@@ -402,6 +416,10 @@ pub fn button_node(
         let (rest, on) = match hover_ground {
           Some(hg) => ((alpha(hg(), 0.0), rest0.1, rest0.2), (hg(), if solid { hg() } else { on0.1 }, on0.2))
           None => (rest0, on0)
+        }
+        let on = match (held_ground, held_by) {
+          (Some(g), Some(e)) => (mix(g(), e.shown(v), on.0), on.1, on.2)
+          _ => on
         }
         // (a caller's own words colour at rest, its hierarchy's under the hand: a `text-quaternary` className beside
         // the hierarchy's `hover:text-…`)
@@ -509,7 +527,7 @@ pub fn button_node(
             let n = icon_node(v, i, glyph, words_ink)
             // (`spins`: the leading icon turning, LoadingIndicator's `animate-spin`, still under reduced motion)
             if spins {
-              let _ = n.turn(view::Live::By(fn() { if ui::reduced_motion() { 0.0 } else { 2.0 * 3.141592653589793 * n.cycle(1000.0) } }))
+              ui::cycle_spin(n, 1000.0)
             }
           }
           None => ()
@@ -526,7 +544,7 @@ pub fn button_node(
           .ink(view::Live::By(words_ink))
         })
         match trailing {
-          Some(i) => { let _ = icon_node(v, i, glyph, words_ink) }
+          Some(i) => trailing_made(icon_node(v, i, glyph, words_ink))
           None => ()
         }
         // (adornmentTrailing: wider than a glyph, after it, e.g. a dialog's shortcut keycap)
@@ -602,10 +620,11 @@ pub fn CloseSize::metrics(self : CloseSize) -> (Double, Double, Double) {
 /// `--button-press-scale: 0.94`, read out a button named `label`. Lit under the hand on `sidebar-bg-item`, as the
 /// dialogs' and Settings' own (`--comma-button-hover-bg`, `dialogCloseButtonStyle`) and `icon_button_node`'s are;
 /// `hover_ground` another.
-pub fn close_button_node(parent : view::View, label : () -> String, press : () -> Unit, size~ : CloseSize = CloseSize::CloseLg, hover_ground? : () -> Int64, disabled? : () -> Bool) -> view::View {
+pub fn close_button_node(parent : view::View, label : () -> String, press : () -> Unit, size~ : CloseSize = CloseSize::CloseLg, hover_ground? : () -> Int64, disabled? : () -> Bool, rest_ink? : () -> Int64) -> view::View {
   let (side, glyph, corner) = size.metrics()
-  // (`Size::Xs` for its 0.94 press: CloseButton's `[--button-press-scale:0.94]`; `compact` for its `p-0`)
-  button_node(parent, label, press, hierarchy=Hierarchy::TertiaryGray, size=Size::Xs, leading=comma_icons::outlined_cross_small, icon_only=true, disabled?=disabled, compact=(0.0, 0.0), height=side, icon_side=glyph, corner=corner, hover_ground=hover_ground.unwrap_or(fn() { colors().sidebar_bg_item }))
+  // (`Size::Xs` for its 0.94 press: CloseButton's `[--button-press-scale:0.94]`; `compact` for its `p-0`; `rest_ink`
+  // a caller's `className` text colour at rest, its hierarchy's under the hand)
+  button_node(parent, label, press, hierarchy=Hierarchy::TertiaryGray, size=Size::Xs, leading=comma_icons::outlined_cross_small, icon_only=true, disabled?=disabled, compact=(0.0, 0.0), height=side, icon_side=glyph, corner=corner, hover_ground=hover_ground.unwrap_or(fn() { colors().sidebar_bg_item }), rest_ink?=rest_ink)
 }
 
 ///|
@@ -736,7 +755,8 @@ pub fn button_group_node(parent : view::View, labels : Array[String], chosen : s
   })
 }
 
-/// Fixed icon target with caller-owned content: a centred row, kept at its size. Omit height for a square.
+/// Fixed icon target with caller-owned content: a centred row, kept at its size. Omit height for a square. `loc` and
+/// `made_for` as `button_control_node`'s.
 pub fn icon_button_control_node(
   parent : view::View,
   label : () -> String,
@@ -752,10 +772,11 @@ pub fn icon_button_control_node(
   focus_ring~ : Bool = true,
   hold? : headless::Hold,
   loc~ : String = "",
+  made_for~ : String = "",
   body : (view::View, headless::Button) -> Unit,
 ) -> view::View {
   // (`radius_live`: a live corner radius in place of `radius`)
-  button_shell(parent, label, press, disabled, hold?=hold, loc~, fn(v, b) {
+  button_shell(parent, label, press, disabled, hold?=hold, loc~, made_for~, fn(v, b) {
     let _ = v
     .width(.Is(Some(width)))
     .height(.Is(Some(height.unwrap_or(width))))
@@ -770,7 +791,8 @@ pub fn icon_button_control_node(
   })
 }
 
-/// The icon and ground follow the same availability transition, on Comma's state easing.
+/// The icon and ground follow the same availability transition, on Comma's state easing. `loc` and `made_for` as
+/// `button_control_node`'s.
 pub fn send_button_node(
   parent : view::View,
   label : () -> String,
@@ -790,10 +812,11 @@ pub fn send_button_node(
   focus_ring~ : Bool = true,
   cursor~ : Bool = true,
   loc~ : String = "",
+  made_for~ : String = "",
   body : (view::View, headless::Button, () -> Int64) -> Unit,
 ) -> view::View {
   // (the colour callbacks replace the brand / disabled ground and ink; `duration_ms` / `easing` the state transition)
-  icon_button_control_node(parent, label, press, disabled~, width~, height?=height, radius~, hold?=hold, cursor~, loc~, focus_ring=false, fn(v, b) {
+  icon_button_control_node(parent, label, press, disabled~, width~, height?=height, radius~, hold?=hold, cursor~, loc~, made_for~, focus_ring=false, fn(v, b) {
     let _ = v.min_width(.Is(Some(width)))
     let live = fn() { !disabled() }
     let able = eased_by(v, live, duration_ms, easing)

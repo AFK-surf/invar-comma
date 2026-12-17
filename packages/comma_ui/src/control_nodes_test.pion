@@ -207,3 +207,75 @@ test "standalone checkbox traces its caller and lets the host own focus painting
     }
   }
 }
+
+test "controls wrapped by a library trace to the library's line and its caller's; alone, to their caller's" {
+  let wrapped : Array[view::View] = []
+  let alone : Array[view::View] = []
+  let lib = "lib/src/wrap.pion:12"
+  let app = "app/src/page.pion:40"
+  let t = ui::Tester::tree(fn(root) {
+    let _ = root.box(fn(page) {
+      let _ = page.fill().lines_up(.Is(Some(.Start))).padding(.Is((20.0, 20.0, 20.0, 20.0))).gap(.Is(8.0))
+      let body = fn(b : view::View, _h : headless::Button) { let _ = b.width(.Is(Some(40.0))).height(.Is(Some(28.0))) }
+      wrapped.push(button_control_node(page, fn() { "Made" }, fn(_v) { () }, .Flat, fn() { 0L }, loc=lib, made_for=app, body))
+      wrapped.push(icon_button_control_node(page, fn() { "Icon" }, fn(_v) { () }, loc=lib, made_for=app, body))
+      wrapped.push(send_button_node(page, fn() { "Send" }, fn(_v) { () }, loc=lib, made_for=app, fn(_b, _h, _ink) { () }))
+      wrapped.push(input_frame_node(page, fn() { false }, loc=lib, made_for=app, fn(f) { let _ = f.width(.Is(Some(120.0))).height(.Is(Some(32.0))) }))
+      alone.push(icon_button_control_node(page, fn() { "Alone" }, fn(_v) { () }, loc=app, body))
+      alone.push(input_frame_node(page, fn() { false }, loc=app, fn(f) { let _ = f.width(.Is(Some(120.0))).height(.Is(Some(32.0))) }))
+    })
+  }, keeps_sources=true, theme=ui_theme, platform=0)
+  debug_assert(wrapped.length() == 4 && alone.length() == 2, "all made")
+  for n in wrapped {
+    let got = n.tree.source_of(n.id())
+    debug_assert(got == (view::source_place(lib), view::source_place(app)), "wrapped: (\{got.0}, \{got.1})")
+  }
+  for n in alone {
+    let got = n.tree.source_of(n.id())
+    debug_assert(got.1 == view::source_place(app), "alone: its caller's (\{got.0}, \{got.1})")
+  }
+  t.dispose()
+}
+
+test "input frame: high contrast inks its resting edge under the hand; off, or with no ink, the theme's" {
+  for dark in [false, true] {
+    let contrast = signals::signal(true)
+    let ink = 0x123456FFL
+    let t = case(fn(p) {
+      let _ = input_frame_node(p, fn() { false }, high_contrast=fn() { contrast.get() }, high_contrast_ink=fn() { ink }, fn(f) {
+        let _ = f.width(.Is(Some(160.0))).height(.Is(Some(36.0))).says(.Is(Some(view::said(.Group, label="Contrast"))))
+        // (what it holds takes the pointer, as its field does)
+        let _ = f.box(fn(w) { let _ = w.grow(.Is(1.0)).height(.Is(Some(36.0))).points(.Is(true)) })
+      })
+      let _ = input_frame_node(p, fn() { false }, fn(f) {
+        let _ = f.width(.Is(Some(160.0))).height(.Is(Some(36.0))).says(.Is(Some(view::said(.Group, label="Plain"))))
+        // (what it holds takes the pointer, as its field does)
+        let _ = f.box(fn(w) { let _ = w.grow(.Is(1.0)).height(.Is(Some(36.0))).points(.Is(true)) })
+      })
+    }, dark~)
+    let edge_of = fn(r : (Double, Double, Double, Double)) -> (Double, Int64) {
+      let mut e = (0.0, 0L)
+      for d in t.drawn() {
+        if (d.x - r.0).abs() < 0.5 && (d.y - r.1).abs() < 0.5 && (d.w - r.2).abs() < 0.5 && (d.h - r.3).abs() < 0.5 && d.edge.0 > 0.0 {
+          e = d.edge
+        }
+      }
+      e
+    }
+    let rest = (comma_tokens::border_width_default, colors().border_primary)
+    let a = rect_of(t, .Group, "Contrast")
+    let b = rect_of(t, .Group, "Plain")
+    debug_assert(edge_of(a) == rest && edge_of(b) == rest, "dark=\{dark}: at rest the theme's edge")
+    t.move_to(a.0 + a.2 / 2.0, a.1 + a.3 / 2.0)
+    t.run_shown(100.0)
+    debug_assert(edge_of(a) == (comma_tokens::border_width_default, ink), "dark=\{dark}: under the hand, the contrast ink")
+    contrast.set(false)
+    t.run_shown(100.0)
+    debug_assert(edge_of(a) == rest, "dark=\{dark}: contrast off, the theme's edge")
+    t.move_to(b.0 + b.2 / 2.0, b.1 + b.3 / 2.0)
+    t.run_shown(100.0)
+    debug_assert(edge_of(b) == rest, "dark=\{dark}: no ink given, the theme's edge under the hand")
+    t.dispose()
+  }
+  set_dark(None)
+}

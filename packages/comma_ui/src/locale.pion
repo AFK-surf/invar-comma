@@ -116,3 +116,36 @@ fn tasks_status_loops(loc : Locale) -> String {
     Locale::ZhCn => "定时与监控"
   }
 }
+
+// (Theme Studio's words: `theme_studio_labels`)
+fn theme_studio_word(loc : Locale, key : String) -> String {
+  match (loc, key) {
+    (Locale::En, "back") => "Back"
+    (Locale::ZhCn, "back") => "返回"
+    (Locale::En, "title") => "Custom theme"
+    (Locale::ZhCn, "title") => "自定义主题"
+    (Locale::En, "subtitle") => "Drag any indicator to move the color. The other two follow on their own planes."
+    (Locale::ZhCn, "subtitle") => "拖动任一指示点来调整颜色，另外两个会在各自的平面上跟随。"
+    (Locale::En, "system") => "Auto"
+    (Locale::ZhCn, "system") => "自动"
+    (Locale::En, "light") => "Light"
+    (Locale::ZhCn, "light") => "浅色"
+    (Locale::En, "dark") => "Dark"
+    (Locale::ZhCn, "dark") => "深色"
+    (Locale::En, "pad") => "Color pad"
+    (Locale::ZhCn, "pad") => "调色板"
+    (Locale::En, "lightness") => "Lightness"
+    (Locale::ZhCn, "lightness") => "亮度"
+    (Locale::En, "chroma") => "Chroma"
+    (Locale::ZhCn, "chroma") => "彩度"
+    (Locale::En, "hue") => "Hue"
+    (Locale::ZhCn, "hue") => "色相"
+    (Locale::En, "presets") => "Presets"
+    (Locale::ZhCn, "presets") => "预设"
+    (Locale::En, "preset") => "Hue "
+    (Locale::ZhCn, "preset") => "色相 "
+    (Locale::En, "reset") => "Reset"
+    (Locale::ZhCn, "reset") => "重置"
+    _ => key
+  }
+}
