@@ -16,6 +16,17 @@ import "view"
 pub let thumb_size : Double = 20.0
 
 ///|
+/// A slider stop's dot: 3.5 across, inside the 6 high rail with 1.25 to spare above and below.
+pub let slider_stop_dot : Double = 3.5
+
+///|
+/// A slider stop's ink: translucent white on the brand fill, a quiet tertiary on the bare rail.
+pub fn slider_stop_ink(filled : Bool) -> Int64 {
+  let c = colors()
+  if filled { alpha(c.text_white, 0.65) } else { alpha(c.text_tertiary, 0.45) }
+}
+
+///|
 /// Comma's slider in `parent`, at `value` in `least`…`most` by `step`, `width` wide (`w-80`). Read out a slider
 /// named `label`. The node.
 pub fn slider_node(
@@ -33,7 +44,8 @@ pub fn slider_node(
 
 ///|
 /// A controlled slider. Without a fixed width it fills its container. The optional
-/// track image is clipped to the rail, and disabled colors override the handle palette.
+/// track image is clipped to the rail, and disabled colors override the handle palette. With `stops` of 2 or more, a
+/// dot marks each of that many evenly spaced positions, centred where the thumb's centre stands there, under the thumb.
 pub fn slider_control_node(
   parent : view::View,
   value : () -> Double,
@@ -54,6 +66,7 @@ pub fn slider_control_node(
   on_commit? : (Double) -> Unit,
   value_text? : (Double) -> String,
   on_press_change? : (Bool) -> Unit,
+  stops~ : Int = 0,
   loc~ : String = "",
 ) -> view::View {
   parent.box(loc=loc, fn(root : view::View) -> Unit {
@@ -98,6 +111,29 @@ pub fn slider_control_node(
           .radius(view::Live::Is(comma_tokens::radius_full))
           .ground(view::Live::By(fill_color))
         })
+        // (the stops: dot i's centre at `thumb/2 + (W - thumb) · i / (stops - 1)`, laid out `Between` across the span
+        // widened by half a dot each side; over the fill, under the thumb)
+        if stops >= 2 {
+          let _ = span.box(fn(marks : view::View) -> Unit {
+            let _ = marks
+            .over(view::Live::Is(true), edges=(Some(-slider_stop_dot / 2.0), Some(0.0), Some(-slider_stop_dot / 2.0), Some(0.0)))
+            .points(view::Live::Is(false))
+            .row(view::Live::Is(true))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .lies_along(view::Live::Is(view::Lies::Between))
+            for i in 0..<stops {
+              let part_i = i.to_double() / (stops - 1).to_double()
+              let _ = marks.box(fn(dot : view::View) -> Unit {
+                let _ = dot
+                .width(view::Live::Is(Some(slider_stop_dot)))
+                .height(view::Live::Is(Some(slider_stop_dot)))
+                .shrink(view::Live::Is(0.0))
+                .radius(view::Live::Is(comma_tokens::radius_full))
+                .ground(view::Live::By(fn() { slider_stop_ink(part_i <= sl.part() + 0.0001) }))
+              })
+            }
+          })
+        }
         let _ = span.box(fn(h : view::View) -> Unit {
           let _ = h
           .width(view::Live::Is(Some(thumb_size)))

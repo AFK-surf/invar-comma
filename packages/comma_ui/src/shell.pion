@@ -143,17 +143,24 @@ pub fn sidebar_row_node(
   body : (view::View) -> Unit,
 ) -> view::View {
   parent.box(made_for=loc, fn(v : view::View) -> Unit {
-    let hand = eased_by(v, fn() { lit(v, fn() { true }) }, comma_tokens::ms_state_change, comma_tokens::ease_smooth_out)
-    let _ = v
+    let _ = sidebar_row_decorate(v, active~, radius~)
     .row(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::Is(gap))
     .padding(view::Live::Is(padding))
-    .radius(view::Live::Is(radius))
-    .ground(view::Live::By(fn() { let c = colors(); if active() { c.bg_quaternary } else { alpha(c.bg_secondary, hand.shown(v)) } }))
     if min_height is Some(h) { let _ = v.min_height(view::Live::Is(Some(h))) }
     body(v)
   })
+}
+
+///|
+/// A sidebar row's look on `v` itself (no box of its own): `radius` corners, the `bg_quaternary` ground while `active`,
+/// else `bg_secondary` easing in under the pointer. For a caller's own button node. `v`.
+pub fn sidebar_row_decorate(v : view::View, active~ : () -> Bool = fn() { false }, radius~ : Double = comma_tokens::radius_xl) -> view::View {
+  let hand = eased_by(v, fn() { lit(v, fn() { true }) }, comma_tokens::ms_state_change, comma_tokens::ease_smooth_out)
+  v
+  .radius(view::Live::Is(radius))
+  .ground(view::Live::By(fn() { let c = colors(); if active() { c.bg_quaternary } else { alpha(c.bg_secondary, hand.shown(v)) } }))
 }
 
 ///|

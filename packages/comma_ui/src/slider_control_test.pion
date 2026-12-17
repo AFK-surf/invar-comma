@@ -76,3 +76,57 @@ test "slider control: toast action updates its visible and accessible name in pl
   debug_assert(visible, "draws the new label")
   t.dispose()
 }
+
+test "slider control: stops mark each position under the thumb, inked by the fill" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let filled = alpha(c.text_white, 0.65)
+    let bare = alpha(c.text_tertiary, 0.45)
+    let v = signals::signal(50.0)
+    let t = case(fn(p) {
+      let _ = slider_control_node(p, fn() { v.get() }, fn(n) { v.set(n) }, fn() { "Plain" }, width=200.0)
+      let _ = slider_control_node(p, fn() { v.get() }, fn(n) { v.set(n) }, fn() { "Stepped" }, width=240.0, stops=7)
+    }, dark~)
+    t.run_shown(100.0)
+    let plain = rect_of(t, .Slider, "Plain")
+    let (x, y, w, h) = rect_of(t, .Slider, "Stepped")
+    let dots_in = fn(r : (Double, Double, Double, Double)) -> Array[(Int, Double, Double, Int64)] {
+      let found : Array[(Int, Double, Double, Int64)] = []
+      let mut at = 0
+      for d in t.drawn() {
+        if d.w == slider_stop_dot && d.h == slider_stop_dot && d.y >= r.1 && d.y + d.h <= r.1 + r.3 {
+          found.push((at, d.x + d.w / 2.0, d.y + d.h / 2.0, d.ground))
+        }
+        at = at + 1
+      }
+      found
+    }
+    debug_assert(dots_in(plain).length() == 0, "no stops: no dots")
+    let thumb_at = fn() -> Int {
+      let mut at = 0
+      let mut found = -1
+      for d in t.drawn() {
+        if d.w == thumb_size && d.h == thumb_size && d.y >= y && d.y + d.h <= y + h { found = at }
+        at = at + 1
+      }
+      found
+    }
+    let dots = dots_in((x, y, w, h))
+    debug_assert(dots.length() == 7, "seven dots")
+    debug_assert((dots[0].1 - (x + thumb_size / 2.0)).abs() < 0.01 && (dots[6].1 - (x + w - thumb_size / 2.0)).abs() < 0.01, "ends at the thumb's ends")
+    for i in 0..<7 {
+      let want = x + thumb_size / 2.0 + (w - thumb_size) * i.to_double() / 6.0
+      debug_assert((dots[i].1 - want).abs() < 0.01 && (dots[i].2 - (y + h / 2.0)).abs() < 0.01, "dot on its position, centred across")
+      debug_assert(dots[i].0 < thumb_at(), "under the thumb")
+      debug_assert(dots[i].3 == (if i <= 3 { filled } else { bare }), "half filled")
+    }
+    v.set(100.0)
+    t.run_shown(100.0)
+    for d in dots_in((x, y, w, h)) { debug_assert(d.3 == filled, "all filled") }
+    v.set(0.0)
+    t.run_shown(100.0)
+    let empty = dots_in((x, y, w, h))
+    debug_assert(empty[0].3 == filled && empty[1].3 == bare && empty[6].3 == bare, "only the first at the start")
+    t.dispose()
+  }
+}
