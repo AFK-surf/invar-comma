@@ -130,6 +130,32 @@ fn rail_item_node(parent : view::View, item : RailItem, selected : () -> Bool, p
   })
 }
 
+/// A row of a sidebar list: a centred row on `radius_xl`, `bg-secondary` under the pointer (eased over state-change),
+/// `bg-quaternary` while `active`. Its content and what a press does are the caller's (`body`). The node.
+pub fn sidebar_row_node(
+  parent : view::View,
+  radius~ : Double = comma_tokens::radius_xl,
+  min_height? : Double,
+  gap~ : Double = comma_tokens::space_sm,
+  padding~ : (Double, Double, Double, Double) = (comma_tokens::space_md, comma_tokens::space_sm, comma_tokens::space_md, comma_tokens::space_sm),
+  active~ : () -> Bool = fn() { false },
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  parent.box(made_for=loc, fn(v : view::View) -> Unit {
+    let hand = eased_by(v, fn() { lit(v, fn() { true }) }, comma_tokens::ms_state_change, comma_tokens::ease_smooth_out)
+    let _ = v
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    .gap(view::Live::Is(gap))
+    .padding(view::Live::Is(padding))
+    .radius(view::Live::Is(radius))
+    .ground(view::Live::By(fn() { let c = colors(); if active() { c.bg_quaternary } else { alpha(c.bg_secondary, hand.shown(v)) } }))
+    if min_height is Some(h) { let _ = v.min_height(view::Live::Is(Some(h))) }
+    body(v)
+  })
+}
+
 ///|
 /// Comma's left rail in `parent`: `items` (`flex-col items-center gap-xs`), the `chosen` one selected; `footer` pinned to
 /// its foot. Read out a navigation named `label`. The node.
@@ -621,31 +647,77 @@ pub fn bubble_tail_node(bubble : view::View, side : BubbleSide, ground : () -> I
   })
 }
 
+/// A chat bubble's ground: the brand's for the person's own, the message ground for someone else's.
+pub fn chat_bubble_ground(side : BubbleSide) -> Int64 {
+  let c = colors()
+  if side == BubbleSide::Mine { c.bg_brand_solid } else { c.markdown_bg_message }
+}
+
+/// The words' colour in a chat bubble: white on the person's own, primary on someone else's.
+pub fn chat_bubble_ink(side : BubbleSide) -> Int64 {
+  let c = colors()
+  if side == BubbleSide::Mine { c.text_white } else { c.text_primary }
+}
+
+/// How links and inline code are drawn in a message's runs. `on_primary`: on the brand's ground (the person's own
+/// bubble), links in white and code on a light wash of white; else the document's link and inline code colours.
+pub fn chat_runs_look(on_primary~ : Bool = false) -> view::RunsLook {
+  let c = colors()
+  if on_primary {
+    view::RunsLook::{ link: c.text_white, pressed: c.text_white, code_ink: c.text_white, code_ground: alpha(c.text_white, 0.2), code_scale: 0.92, words: false, cjk: None, code_cjk: None }
+  } else {
+    view::RunsLook::{ link: c.markdown_text_link, pressed: c.markdown_text_link, code_ink: c.markdown_text_inline_code, code_ground: c.markdown_bg_inline_code, code_scale: 0.92, words: false, cjk: None, code_cjk: None }
+  }
+}
+
 ///|
-/// Comma's chat bubble in `parent` (`.comma-chat-user-bubble`: `rounded 20px`, `padding 10px 13px`, `min-inline-size
-/// 50px`, at most 500 wide (`.comma-chat-user-bubble-slot`), text-sm 13/20, wrapping anywhere, its words picked with the
-/// pointer where its page picks words) saying `words`, at the end of its row when Mine; with its `tail` under its outer
-/// corner (`data-bubble-tail`). The node.
-pub fn chat_bubble_node(parent : view::View, words : () -> String, side~ : BubbleSide = BubbleSide::Mine, tail~ : Bool = false) -> view::View {
-  let ground = fn() { let c = colors(); if side == BubbleSide::Mine { c.bg_brand_solid } else { c.markdown_bg_message } }
-  parent.box(fn(row : view::View) -> Unit {
+/// The frame of Comma's chat bubble in `parent` (`.comma-chat-user-bubble`: `rounded 20px`, `padding 10px 13px`,
+/// `min-inline-size 50px`, at most `max_width` wide, 500 by default; None, no bound), at the end of its row when Mine;
+/// with its `tail` under its outer corner (`data-bubble-tail`). `ground` replaces the side's ground; `body` draws its
+/// content. The bubble's node.
+pub fn chat_bubble_frame_node(
+  parent : view::View,
+  side~ : BubbleSide = BubbleSide::Mine,
+  tail~ : Bool = false,
+  ground? : () -> Int64,
+  max_width? : () -> Option[Double],
+  radius~ : Double = 20.0,
+  padding~ : (Double, Double, Double, Double) = (13.0, 10.0, 13.0, 10.0),
+  min_width~ : Double = 50.0,
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  let fill = ground.unwrap_or(fn() { chat_bubble_ground(side) })
+  let bound = max_width.unwrap_or(fn() { Some(500.0) })
+  let made : Array[view::View] = []
+  let _ = parent.box(made_for=loc, fn(row : view::View) -> Unit {
     let _ = row.row(view::Live::Is(true)).lies_along(view::Live::Is(if side == BubbleSide::Mine { view::Lies::End } else { view::Lies::Start }))
-    let _ = row.box(fn(b : view::View) -> Unit {
+    made.push(row.box(fn(b : view::View) -> Unit {
       let _ = b
-      .min_width(view::Live::Is(Some(50.0)))
-      .max_width(view::Live::Is(Some(500.0)))
+      .min_width(view::Live::Is(Some(min_width)))
+      .max_width(view::Live::By(bound))
       .shrink(view::Live::Is(1.0))
-      .padding(view::Live::Is((13.0, 10.0, 13.0, 10.0)))
-      .radius(view::Live::Is(20.0))
-      .ground(view::Live::By(ground))
+      .padding(view::Live::Is(padding))
+      .radius(view::Live::Is(radius))
+      .ground(view::Live::By(fill))
       if tail {
-        let _ = bubble_tail_node(b, side, ground)
+        let _ = bubble_tail_node(b, side, fill)
       }
-      let _ = b.box(fn(w : view::View) -> Unit {
-        let _ = w
-        .words_runs(view::Live::By(fn() { [text::plain(words())] }), look=words_in(comma_tokens::type_small, wrap=true))
-        .ink(view::Live::By(fn() { let c = colors(); if side == BubbleSide::Mine { c.text_white } else { c.text_primary } }))
-      })
+      body(b)
+    }))
+  })
+  made[0]
+}
+
+///|
+/// Comma's chat bubble in `parent` (`chat_bubble_frame_node`, its words text-sm 13/20, wrapping anywhere, picked with
+/// the pointer where its page picks words) saying `words`. The bubble's node.
+pub fn chat_bubble_node(parent : view::View, words : () -> String, side~ : BubbleSide = BubbleSide::Mine, tail~ : Bool = false) -> view::View {
+  chat_bubble_frame_node(parent, side~, tail~, fn(b : view::View) -> Unit {
+    let _ = b.box(fn(w : view::View) -> Unit {
+      let _ = w
+      .words_runs(view::Live::By(fn() { [text::plain(words())] }), look=words_in(comma_tokens::type_small, wrap=true))
+      .ink(view::Live::By(fn() { chat_bubble_ink(side) }))
     })
   })
 }
@@ -691,10 +763,7 @@ fn runs_node(parent : view::View, inl : Array[markdown::Inline], role : comma_to
     let _ = w
     .words_runs(view::Live::Is(runs), look=words_in(role, weight=weight, wrap=true))
     .ink(view::Live::By(fn() { colors().markdown_text_primary }))
-    .runs_look(view::Live::By(fn() {
-      let c = colors()
-      view::RunsLook::{ link: c.markdown_text_link, pressed: c.markdown_text_link, code_ink: c.markdown_text_inline_code, code_ground: c.markdown_bg_inline_code, code_scale: 0.92, words: false, cjk: None, code_cjk: None }
-    }))
+    .runs_look(view::Live::By(fn() { chat_runs_look() }))
   })
 }
 
@@ -805,7 +874,7 @@ fn blocks_node(parent : view::View, blocks : Array[markdown::Block], list_gap : 
           // pre `p-lg font-mono text-sm leading-5`)
           let _ = slot.box(fn(s : view::View) -> Unit {
             let _ = s.padding(view::Live::Is((comma_tokens::space_lg, comma_tokens::space_lg, comma_tokens::space_lg, comma_tokens::space_lg)))
-            face(s, fn() { comma_tokens::radius_xl }, fn() { colors().markdown_bg_tool }, edge=fn() { (comma_tokens::border_width_0_5, colors().markdown_border_table) })
+            let _ = markdown_code_surface_decorate(s)
             let body = if code.length() > 0 && code.code_unit_at(code.length() - 1) == 0x0A { code.view(0, code.length() - 1).to_string() } else { code }
             let _ = s.box(fn(w : view::View) -> Unit {
               let r = text::plain(body)

@@ -1,0 +1,206 @@
+// Shared parts a client builds its own screens from: the notice pill's ink, a chat bubble's frame and runs, a code
+// block's surface, toolbar groups and floating action bars, a toggle group, choice cards and rows, a sidebar row.
+
+import "comma_tokens"
+import "headless"
+import "signals"
+import "ui"
+import "view"
+
+test "notice pill ink follows failure" {
+  for dark in [false, true] {
+    let _ = case(fn(_p) { () }, dark~)
+    let c = colors_at(dark)
+    debug_assert(notice_pill_ink(false) == c.text_tertiary && notice_pill_ink(true) == c.text_error_primary, "ink")
+  }
+}
+
+test "chat bubble frame: side palette, caller content, bound and tail" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let bubbles : Array[view::View] = []
+    let t = case(fn(p) {
+      let _ = p.width(.Is(Some(800.0)))
+      bubbles.push(chat_bubble_frame_node(p, tail=true, fn(b) {
+        let _ = b.box(fn(w) { let _ = w.width(.Is(Some(700.0))).height(.Is(Some(20.0))) })
+      }))
+      bubbles.push(chat_bubble_frame_node(p, side=.Others, max_width=fn() { None }, fn(b) {
+        let _ = b.box(fn(w) { let _ = w.width(.Is(Some(600.0))).height(.Is(Some(20.0))) })
+      }))
+      bubbles.push(chat_bubble_frame_node(p, ground=fn() { 0x123456ffL }, radius=12.0, padding=(4.0, 4.0, 4.0, 4.0), min_width=80.0, fn(_b) { () }))
+      bubbles.push(chat_bubble_node(p, fn() { "Hi" }, side=.Others))
+    }, dark~)
+    t.run_shown(50.0)
+    let mine = bubbles[0].rect()
+    let page = match bubbles[0].parent() { Some(row) => row.rect(); None => abort("row") }
+    debug_assert(mine.2 == 500.0 && near(mine.0 + mine.2, page.0 + page.2, by=0.5), "mine: bounded at 500, at the row's end")
+    debug_assert(drawn_in(t, mine, fn(d) { d.ground == c.bg_brand_solid && d.radius == 20.0 }) is Some(_), "mine: brand ground")
+    debug_assert(chat_bubble_ground(.Mine) == c.bg_brand_solid && chat_bubble_ground(.Others) == c.markdown_bg_message, "grounds")
+    debug_assert(chat_bubble_ink(.Mine) == c.text_white && chat_bubble_ink(.Others) == c.text_primary, "inks")
+    debug_assert(bubbles[0].kids().length() == 2, "tail and content")
+    let others = bubbles[1].rect()
+    debug_assert(others.2 == 626.0 && others.0 == page.0, "others: unbounded, at the row's start")
+    debug_assert(drawn_in(t, others, fn(d) { d.ground == c.markdown_bg_message }) is Some(_), "others: message ground")
+    let own = bubbles[2].rect()
+    debug_assert(own.2 == 80.0 && drawn_in(t, own, fn(d) { d.ground == 0x123456ffL && d.radius == 12.0 }) is Some(_), "own paint and minimum")
+    debug_assert(drawn_in(t, bubbles[3].rect(), fn(d) { d.words == "Hi" && d.ink == c.text_primary }) is Some(_), "delegated words ink")
+    t.dispose()
+  }
+}
+
+test "chat runs look on the plain and the primary ground" {
+  for dark in [false, true] {
+    let _ = case(fn(_p) { () }, dark~)
+    let c = colors_at(dark)
+    let plain = chat_runs_look()
+    debug_assert(plain.link == c.markdown_text_link && plain.code_ink == c.markdown_text_inline_code && plain.code_ground == c.markdown_bg_inline_code && plain.code_scale == 0.92, "plain")
+    let on = chat_runs_look(on_primary=true)
+    debug_assert(on.link == c.text_white && on.pressed == c.text_white && on.code_ink == c.text_white && on.code_ground == alpha(c.text_white, 0.2), "on primary")
+  }
+}
+
+test "markdown code surface paints the tool ground and table hairline" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      nodes.push(p.box(fn(v) { let _ = markdown_code_surface_decorate(v).width(.Is(Some(120.0))).height(.Is(Some(40.0))) }))
+      nodes.push(p.box(fn(v) { let _ = markdown_code_surface_decorate(v, radius=6.0, ground=fn() { 0x101010ffL }, edge_w=1.0).width(.Is(Some(120.0))).height(.Is(Some(40.0))) }))
+    }, dark~)
+    t.run_shown(50.0)
+    debug_assert(drawn_in(t, nodes[0].rect(), fn(d) { d.ground == c.markdown_bg_tool && d.radius == comma_tokens::radius_xl && d.edge == (0.5, c.markdown_border_table) }) is Some(_), "default")
+    debug_assert(drawn_in(t, nodes[1].rect(), fn(d) { d.ground == 0x101010ffL && d.radius == 6.0 && d.edge == (1.0, c.markdown_border_table) }) is Some(_), "custom")
+    t.dispose()
+  }
+}
+
+test "toolbar group and floating action bar: raised rows, stage surface over media" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let media = signals::signal(false)
+    let nodes : Array[view::View] = []
+    let item = fn(v : view::View) {
+      for _ in 0..<2 { let _ = v.box(fn(i) { let _ = i.width(.Is(Some(24.0))).height(.Is(Some(24.0))).radius(.Is(toolbar_item_radius)) }) }
+    }
+    let t = case(fn(p) {
+      nodes.push(toolbar_group_node(p, over_media=fn() { media.get() }, item))
+      nodes.push(toolbar_group_node(p, height=40.0, pad=4.0, gap=6.0, item))
+      nodes.push(floating_action_bar_node(p, item))
+    }, dark~)
+    t.run_shown(50.0)
+    let g = nodes[0].rect()
+    debug_assert(g.2 == 54.0 && g.3 == 28.0, "pad 2 and gap 2 round two items")
+    debug_assert(drawn_in(t, g, fn(d) { d.ground == c.bg_primary && d.edge == (0.5, c.border_primary) && d.radius == comma_tokens::radius_md && d.shadow == elevation_shadow(.Xs, dark~) }) is Some(_), "raised")
+    let kids = nodes[0].kids()
+    debug_assert(kids[1].rect().0 == kids[0].rect().0 + 26.0 && kids[0].rect().1 == g.1 + 2.0, "a row")
+    let sized = nodes[1].rect()
+    debug_assert(sized.2 == 62.0 && sized.3 == 40.0 && near(nodes[1].kids()[0].rect().1, sized.1 + 8.0, by=0.01), "height, pad, centred")
+    let bar = nodes[2].rect()
+    debug_assert(bar.2 == 54.0 && bar.3 == 30.0, "action bar: 30 tall, pad 3, no gap")
+    debug_assert(drawn_in(t, bar, fn(d) { d.ground == c.bg_primary && d.shadow == elevation_shadow(.Xs, dark~) }) is Some(_), "action bar raised")
+    media.set(true)
+    t.run_shown(50.0)
+    debug_assert(drawn_in(t, g, fn(d) { d.ground == dark_stage_surface_bg && d.edge == (0.5, dark_stage_surface_edge) }) is Some(_), "over media")
+    t.dispose()
+  }
+}
+
+test "toggle group turns its items on a segmented track and fades while disabled" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let on : signals::Signal[Array[String]] = signals::signal([])
+    let off = signals::signal(false)
+    let groups : Array[view::View] = []
+    let t = case(fn(p) {
+      groups.push(toggle_group_node(p, fn() { "Marks" }, fn(k : String) { on.get().contains(k) }, fn(k : String, to : Bool) {
+        let now : Array[String] = []
+        for x in on.get() { if x != k { now.push(x) } }
+        if to { now.push(k) }
+        on.set(now)
+      }, disabled=fn() { off.get() }, fn(g, tg : headless::ToggleGroup[String]) {
+        for name in ["Bold", "Italic"] {
+          let key = name
+          let _ = tg.item(g, key, fn() { key }, fn(b, _it) { let _ = b.width(.Is(Some(30.0))).height(.Is(Some(24.0))) })
+        }
+      }))
+    }, dark~)
+    t.run_shown(50.0)
+    let track = groups[0].rect()
+    debug_assert(drawn_in(t, track, fn(d) { d.radius == comma_tokens::radius_lg && d.ground == (if dark { c.bg_secondary } else { c.bg_quaternary }) }) is Some(_), "track")
+    debug_assert(track.2 == 30.0 * 2.0 + comma_tokens::space_xxs * 3.0, "padding and gap")
+    t.click(.Button, label="Bold")
+    t.click(.Button, label="Italic")
+    t.run_shown(50.0)
+    debug_assert(on.get().length() == 2 && t.get(.Button, label="Bold").pressed == Some(true), "multiple on")
+    t.click(.Button, label="Bold")
+    t.run_shown(50.0)
+    debug_assert(on.get() == ["Italic"], "turned off")
+    off.set(true)
+    t.run_shown(50.0)
+    debug_assert(drawn_in(t, track, fn(d) { near(d.alpha, 0.6, by=0.01) }) is Some(_), "faded")
+    t.click(.Button, label="Italic")
+    debug_assert(on.get() == ["Italic"], "no press while disabled")
+    t.dispose()
+  }
+}
+
+test "choice card and row decorations share the choice list's paint" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let active = signals::signal(false)
+    let picked = signals::signal(false)
+    let off = signals::signal(false)
+    let nodes : Array[view::View] = []
+    let t = case(fn(p) {
+      nodes.push(p.box(fn(v) { let _ = choice_card_decorate(v).width(.Is(Some(200.0))).height(.Is(Some(60.0))) }))
+      nodes.push(p.box(fn(v) {
+        let _ = choice_row_decorate(v, fn() { active.get() }, fn() { picked.get() }, disabled=fn() { off.get() }).width(.Is(Some(200.0))).height(.Is(Some(40.0)))
+      }))
+    }, dark~)
+    t.run_shown(50.0)
+    let card = nodes[0].rect()
+    let row = nodes[1].rect()
+    debug_assert(drawn_in(t, card, fn(d) { d.ground == c.bg_primary && d.radius == comma_tokens::radius_2xl && d.edge == (comma_tokens::border_width_default, c.border_primary) && d.shadow == elevation_shadow(.Xs, dark~) }) is Some(_), "card")
+    let row_is = fn(ground : Int64, a : Double) -> Bool {
+      drawn_in(t, row, fn(d) { d.ground == ground && d.radius == comma_tokens::radius_lg && d.edge == (comma_tokens::border_width_default, c.border_primary) && near(d.alpha, a, by=0.01) }) is Some(_)
+    }
+    debug_assert(row_is(c.bg_popup_secondary, 1.0), "row at rest")
+    active.set(true)
+    t.run_shown(400.0)
+    debug_assert(row_is(c.bg_secondary, 1.0), "row active")
+    picked.set(true)
+    t.run_shown(400.0)
+    debug_assert(row_is(c.bg_quaternary, 1.0), "row picked")
+    picked.set(false)
+    off.set(true)
+    t.run_shown(400.0)
+    debug_assert(row_is(c.bg_popup_secondary, 0.6), "row disabled: no active ground, faded")
+    t.dispose()
+  }
+}
+
+test "sidebar row lights under the pointer and holds the active ground" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let active = signals::signal(false)
+    let rows : Array[view::View] = []
+    let t = case(fn(p) {
+      rows.push(sidebar_row_node(p, min_height=36.0, active=fn() { active.get() }, fn(v) {
+        let _ = v.box(fn(w) { let _ = w.width(.Is(Some(100.0))).height(.Is(Some(16.0))) })
+      }))
+    }, dark~)
+    t.run_shown(50.0)
+    let r = rows[0].rect()
+    debug_assert(r.3 == 36.0 && r.2 == 100.0 + comma_tokens::space_md * 2.0, "padding and minimum height")
+    debug_assert(near(rows[0].kids()[0].rect().1, r.1 + 10.0, by=0.01), "centred across")
+    debug_assert((chrome_ground(t, r) & 0xFFL) == 0L, "nothing at rest")
+    t.move_to(r.0 + 10.0, r.1 + 10.0)
+    t.run_shown(400.0)
+    debug_assert(chrome_ground(t, r) == c.bg_secondary, "hover")
+    t.move_to(r.0 + 400.0, r.1 + 300.0)
+    active.set(true)
+    t.run_shown(400.0)
+    debug_assert(chrome_ground(t, r) == c.bg_quaternary && drawn_in(t, r, fn(d) { d.radius == comma_tokens::radius_xl }) is Some(_), "active")
+    t.dispose()
+  }
+}

@@ -129,22 +129,45 @@ pub fn selection_bar_button_node(parent : view::View, label : () -> String, pres
   })
 }
 
-/// The outline follows the expanded state. Content and disclosure remain with the caller.
+/// The words' colour in a notice pill: the error's while it failed, else tertiary.
+pub fn notice_pill_ink(failed : Bool) -> Int64 {
+  let c = colors()
+  if failed { c.text_error_primary } else { c.text_tertiary }
+}
+
+/// A notice pill: a button read out as `label`, expanded while `open`, its outline shown only while open (the error's
+/// while `failed`), `press` done as it is pressed. Its content is the caller's, drawn by `body` in a clipped row.
 pub fn notice_pill_node(
   parent : view::View,
+  label : () -> String,
   open : () -> Bool,
+  press : (view::View) -> Unit,
   failed~ : () -> Bool = fn() { false },
   ground~ : () -> Int64 = fn() { colors().bg_secondary },
   radius~ : Double = comma_tokens::radius_full,
   gap~ : Double = comma_tokens::space_sm,
   padding~ : (Double, Double, Double, Double) = (comma_tokens::space_md, comma_tokens::space_xs, comma_tokens::space_md, comma_tokens::space_xs),
   edge_w~ : Double = comma_tokens::border_width_default,
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  failed_edge~ : () -> Int64 = fn() { alpha(colors().border_error, 0.28) },
+  clips~ : Bool = true,
   loc~ : String = "",
-  body : (view::View) -> Unit,
+  body : (view::View, headless::Button) -> Unit,
 ) -> view::View {
-  parent.box(made_for=loc, fn(v) {
-    let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle))).gap(.Is(gap)).padding(.Is(padding))
-    .radius(.Is(radius)).ground(.By(ground)).edge(.By(fn() { outlined_notice_edge(open, failed, edge_w~) }))
-    body(v)
+  let pill = headless::button(made_for=loc, parent, label, press, fn(v, b) {
+    let _ = v
+    .row(.Is(true))
+    .lines_up(.Is(Some(.Middle)))
+    .gap(.Is(gap))
+    .padding(.Is(padding))
+    .radius(.Is(radius))
+    .clips(.Is(clips))
+    .ground(.By(ground))
+    .edge(.By(fn() { outlined_notice_edge(open, failed, edge_color~, failed_edge~, edge_w~) }))
+    .cursor(.By(fn() { interactive_cursor() }))
+    body(v, b)
+    ring_node(v, ink=focus_ink_gray())
   })
+  // (read out as a disclosure: expanded while open)
+  pill.says(.By(fn() { Some(view::said(view::Role::Button, label=label(), expanded=open())) }))
 }

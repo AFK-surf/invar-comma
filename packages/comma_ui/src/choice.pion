@@ -42,6 +42,36 @@ pub fn choice_toggle(options : Array[ChoiceOption], value : Array[String], id : 
   out
 }
 
+/// A card holding choices: a raised ground in an outline of `border-primary`, its `level` shadow.
+pub fn choice_card_decorate(
+  v : view::View,
+  radius~ : Double = comma_tokens::radius_2xl,
+  ground~ : () -> Int64 = fn() { colors().bg_primary },
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  level~ : Elevation = Xs,
+) -> view::View {
+  host_surface_decorate(v, level~, ground~, edge_w=comma_tokens::border_width_default, edge_color~, radius~)
+}
+
+/// A choice row's paint (choice-list.css `.comma-choice-list-option`): `bg-popup-secondary`, `bg-secondary` while
+/// `active` (under the pointer, the keys on it), `bg-quaternary` while `picked`, eased over feedback-in; an inset
+/// `border-primary` outline, a gray focus ring while the keys are on it, `opacity 0.6` and the not-allowed cursor while
+/// `disabled`.
+pub fn choice_row_decorate(v : view::View, active : () -> Bool, picked : () -> Bool, disabled~ : () -> Bool = fn() { false }, radius~ : Double = comma_tokens::radius_lg) -> view::View {
+  let hand = eased_by(v, fn() { active() && !disabled() }, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
+  let pick = eased_by(v, picked, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
+  let _ = v
+  .alpha(view::Live::By(fn() { if disabled() { 0.6 } else { 1.0 } }))
+  .cursor(view::Live::By(fn() { interactive_cursor(disabled~) }))
+  .radius(view::Live::Is(radius))
+  .ring(view::Live::By(fn() { if v.focus_shown() { (focus_ring_width(), 0.0, focus_ink_gray()) } else { (0.0, 0.0, 0L) } }))
+  face(v, fn() { radius }, fn() {
+    let c = colors()
+    mix(c.bg_quaternary, pick.shown(v), mix(c.bg_secondary, hand.shown(v), c.bg_popup_secondary))
+  }, edge=fn() { (comma_tokens::border_width_default, colors().border_primary) })
+  v
+}
+
 // (a row's look, choice-list.css `.comma-choice-list-option`: `grid auto 1fr [auto]`, `column-gap lg`, `p-lg`,
 // `rounded-lg`, `bg-popup-secondary` (`bg-secondary` under the pointer, `bg-quaternary` picked), an inset
 // `border-width-default` `border-primary` ring (a gray focus ring round it while the keys are on it), `opacity 0.6`
@@ -50,21 +80,12 @@ pub fn choice_toggle(options : Array[ChoiceOption], value : Array[String], id : 
 // px-xs rounded-xs bg-secondary`, an inset `border-menu-primary` ring, `text-xs` mono `text-tertiary`) seen while
 // shortcuts are on or the pointer is on the row)
 fn choice_row_look(r : view::View, o : ChoiceOption, index : Int, picked : () -> Bool, off : () -> Bool, shortcuts : () -> Bool, multiple : Bool) -> Unit {
-  let hand = eased_by(r, fn() { lit(r, fn() { !off() }) }, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
-  let pick = eased_by(r, picked, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
   let _ = r
   .row(view::Live::Is(true))
   .lines_up(view::Live::Is(Some(view::Along::Start)))
   .gap(view::Live::Is(comma_tokens::space_lg))
   .padding(view::Live::Is((comma_tokens::space_lg, comma_tokens::space_lg, comma_tokens::space_lg, comma_tokens::space_lg)))
-  .alpha(view::Live::By(fn() { if off() { 0.6 } else { 1.0 } }))
-  .cursor(view::Live::By(fn() { interactive_cursor(disabled=off) }))
-  .radius(view::Live::Is(comma_tokens::radius_lg))
-  .ring(view::Live::By(fn() { if r.focus_shown() { (focus_ring_width(), 0.0, focus_ink_gray()) } else { (0.0, 0.0, 0L) } }))
-  face(r, fn() { comma_tokens::radius_lg }, fn() {
-    let c = colors()
-    mix(c.bg_quaternary, pick.shown(r), mix(c.bg_secondary, hand.shown(r), c.bg_popup_secondary))
-  }, edge=fn() { (comma_tokens::border_width_default, colors().border_primary) })
+  let _ = choice_row_decorate(r, fn() { lit(r, fn() { !off() }) }, picked, disabled=off)
   press_scale(r, 0.99, on=fn() { !off() })
   let _ = r.box(fn(ind : view::View) -> Unit {
     let _ = ind.padding(view::Live::Is((0.0, comma_tokens::space_xxs, 0.0, 0.0))).points(view::Live::Is(false))

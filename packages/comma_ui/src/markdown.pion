@@ -1,5 +1,20 @@
+import "comma_tokens"
+import "view"
+
 /// Inline code on a plain surface, independent of the document palette.
 pub fn inline_code_ground(dark? : Bool) -> Int64 {
   let night = match dark { Some(v) => v, None => is_dark() }
   if night { 0x26282BFFL } else { 0xF1F1F2FFL }
+}
+
+/// The surface of a fenced code block: a rounded tool ground in a hairline of the table's border.
+pub fn markdown_code_surface_decorate(
+  v : view::View,
+  radius~ : Double = comma_tokens::radius_xl,
+  ground~ : () -> Int64 = fn() { colors().markdown_bg_tool },
+  edge_color~ : () -> Int64 = fn() { colors().markdown_border_table },
+  edge_w~ : Double = comma_tokens::border_width_0_5,
+) -> view::View {
+  face(v, fn() { radius }, ground, edge=fn() { (edge_w, edge_color()) })
+  v
 }

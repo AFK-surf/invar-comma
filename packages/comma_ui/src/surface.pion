@@ -213,3 +213,49 @@ pub fn attachment_pill_node(
     body(v)
   })
 }
+
+/// The corner of an item inside a toolbar group.
+pub let toolbar_item_radius : Double = comma_tokens::radius_sm
+
+/// A group of toolbar controls on one raised surface: a centred row `pad` in from its edge, `gap` between its items,
+/// `height` tall where given; over media (`over_media`) on the dark stage surface in either theme.
+pub fn toolbar_group_node(
+  parent : view::View,
+  height? : Double,
+  pad~ : Double = 2.0,
+  gap~ : Double = 2.0,
+  radius~ : Double = comma_tokens::radius_md,
+  over_media~ : () -> Bool = fn() { false },
+  ground~ : () -> Int64 = fn() { colors().bg_primary },
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  level~ : Elevation = Xs,
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  parent.box(made_for=loc, fn(v) {
+    let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle))).shrink(.Is(0.0)).gap(.Is(gap)).padding(.Is((pad, pad, pad, pad)))
+    if height is Some(h) { let _ = v.height(.Is(Some(h))) }
+    let _ = stage_surface_decorate(v, over_media, level~, ground~, edge_color~, radius~)
+    body(v)
+  })
+}
+
+/// A floating bar of actions (over a selection, a picked word): a raised row `height` tall, `pad` in from its edge.
+pub fn floating_action_bar_node(
+  parent : view::View,
+  height~ : Double = 30.0,
+  pad~ : Double = 3.0,
+  gap~ : Double = 0.0,
+  radius~ : Double = comma_tokens::radius_md,
+  ground~ : () -> Int64 = fn() { colors().bg_primary },
+  edge_color~ : () -> Int64 = fn() { colors().border_primary },
+  level~ : Elevation = Xs,
+  loc~ : String = "",
+  body : (view::View) -> Unit,
+) -> view::View {
+  parent.box(made_for=loc, fn(v) {
+    let _ = v.row(.Is(true)).lines_up(.Is(Some(.Middle))).shrink(.Is(0.0)).gap(.Is(gap)).padding(.Is((pad, pad, pad, pad))).height(.Is(Some(height)))
+    let _ = toolbar_surface_decorate(v, radius~, ground~, edge_color~, level~)
+    body(v)
+  })
+}
