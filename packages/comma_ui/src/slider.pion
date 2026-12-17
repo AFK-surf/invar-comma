@@ -16,14 +16,14 @@ import "view"
 pub let thumb_size : Double = 20.0
 
 ///|
-/// A slider stop's dot: 3.5 across, inside the 6 high rail with 1.25 to spare above and below.
-pub let slider_stop_dot : Double = 3.5
+/// A slider stop's dot: 2 across, inside the 6 high rail with 2 to spare above and below.
+pub let slider_stop_dot : Double = 2.0
 
 ///|
 /// A slider stop's ink: translucent white on the brand fill, a quiet tertiary on the bare rail.
 pub fn slider_stop_ink(filled : Bool) -> Int64 {
   let c = colors()
-  if filled { alpha(c.text_white, 0.65) } else { alpha(c.text_tertiary, 0.45) }
+  if filled { alpha(c.text_white, 0.30) } else { alpha(c.text_tertiary, 0.28) }
 }
 
 ///|

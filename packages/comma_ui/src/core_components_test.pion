@@ -160,7 +160,7 @@ test "choice card and row decorations share the choice list's paint" {
     t.run_shown(50.0)
     let card = nodes[0].rect()
     let row = nodes[1].rect()
-    debug_assert(drawn_in(t, card, fn(d) { d.ground == c.bg_primary && d.radius == comma_tokens::radius_2xl && d.edge == (comma_tokens::border_width_default, c.border_primary) && d.shadow == elevation_shadow(.Xs, dark~) }) is Some(_), "card")
+    debug_assert(drawn_in(t, card, fn(d) { d.ground == c.bg_popup_secondary && d.radius == comma_tokens::radius_2xl && d.edge == (comma_tokens::border_width_default, c.border_primary) && d.shadow == elevation_shadow(.Sm, dark~) }) is Some(_), "card")
     let row_is = fn(ground : Int64, a : Double) -> Bool {
       drawn_in(t, row, fn(d) { d.ground == ground && d.radius == comma_tokens::radius_lg && d.edge == (comma_tokens::border_width_default, c.border_primary) && near(d.alpha, a, by=0.01) }) is Some(_)
     }
@@ -175,6 +175,32 @@ test "choice card and row decorations share the choice list's paint" {
     off.set(true)
     t.run_shown(400.0)
     debug_assert(row_is(c.bg_popup_secondary, 0.6), "row disabled: no active ground, faded")
+    t.dispose()
+  }
+}
+
+test "a choice row inside a card has no outline and no ground at rest, only the active and picked grounds" {
+  for dark in [false, true] {
+    let c = colors_at(dark)
+    let active = signals::signal(false)
+    let picked = signals::signal(false)
+    let rows : Array[view::View] = []
+    let t = case(fn(p) {
+      rows.push(p.box(fn(v) {
+        let _ = choice_row_decorate(v, fn() { active.get() }, fn() { picked.get() }, bordered=false).width(.Is(Some(200.0))).height(.Is(Some(40.0)))
+      }))
+    }, dark~)
+    t.run_shown(50.0)
+    let row = rows[0].rect()
+    let outlined = fn() { drawn_in(t, row, fn(d) { d.edge.0 > 0.0 }) is Some(_) }
+    debug_assert(!outlined(), "no outline at rest")
+    debug_assert(drawn_in(t, row, fn(d) { (d.ground & 0xFFL) != 0L }) is None, "no ground at rest")
+    active.set(true)
+    t.run_shown(400.0)
+    debug_assert(drawn_in(t, row, fn(d) { d.ground == c.bg_secondary }) is Some(_) && !outlined(), "active")
+    picked.set(true)
+    t.run_shown(400.0)
+    debug_assert(drawn_in(t, row, fn(d) { d.ground == c.bg_quaternary }) is Some(_) && !outlined(), "picked")
     t.dispose()
   }
 }
