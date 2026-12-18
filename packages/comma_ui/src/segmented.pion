@@ -9,6 +9,9 @@
 // - Snaps without motion on mount, resize, sibling label growth, and when reduced motion is enabled.
 // - Glides smoothly on selection changes over `--motion-duration-spatial-move` (`ms_spatial_move`, 200ms) with
 //   `--motion-easing-drawer` (`ease_drawer`), requesting 0 frames once settled at rest.
+// - Asleep, covered in a stack, laid out nowhere or left out of its row: no frame asked for and `active` never read
+//   (its frame hook held only while the track is active, View::when_active); laid out anew, the frame after puts it
+//   right (View::on_layout of the track and of each registered button).
 
 import "comma_tokens"
 import "headless"
@@ -114,6 +117,14 @@ pub struct SegmentedTrack {
   items : Array[(String, view::View)]
   ready : signals::Signal[Bool]
   indicator : view::View
+  // (what follows a registered button's layout for the pill, and what stops that: one an item, in `items`' order)
+  follow : (String, view::View) -> () -> Unit
+  stops : Array[() -> Unit]
+}
+
+// (a track with no pill: nothing registered is followed)
+fn seg_no_pill(indicator : view::View) -> SegmentedTrack {
+  SegmentedTrack::{ items: [], ready: signals::signal(false), indicator, follow: fn(_k, _v) { fn() { } }, stops: [] }
 }
 
 ///|
@@ -121,14 +132,23 @@ pub struct SegmentedTrack {
 /// buttons gone since let go, so a row coming and going leaves nothing behind.
 pub fn SegmentedTrack::register(self : SegmentedTrack, key : String, v : view::View) -> Unit {
   let kept : Array[(String, view::View)] = []
-  for e in self.items {
+  let kept_stops : Array[() -> Unit] = []
+  for i in 0..<self.items.length() {
+    let e = self.items[i]
     if e.0 != key && e.1.alive() {
       kept.push(e)
+      kept_stops.push(self.stops[i])
+    } else {
+      // (its key's again, or gone: its layout followed no more)
+      self.stops[i]()
     }
   }
   kept.push((key, v))
+  kept_stops.push((self.follow)(key, v))
   self.items.clear()
   self.items.extend(kept)
+  self.stops.clear()
+  self.stops.extend(kept_stops)
 }
 
 ///|
@@ -183,79 +203,148 @@ pub fn segmented_indicator_node(
   let has_measured : signals::Ref[Bool] = signals::ref_new(false)
   let last_key : signals::Ref[String] = signals::ref_new("")
   let last_rect : signals::Ref[Option[SegmentedRect]] = signals::ref_new(None)
-  let hook : signals::Ref[Int] = signals::ref_new(-1)
-  let sync = fn() -> Unit {
-    if !track.alive() || !ind.alive() {
-      if hook.v >= 0 {
-        ui::remove_before_frame(hook.v)
-        hook.v = -1
+  // (whether the track is active: neither asleep, put by nor covered in a stack. Nothing of the pill runs otherwise:
+  // no frame asked for, `active` never read, so what it reads is never woken by a page that sleeps)
+  let awake : signals::Ref[Bool] = signals::ref_new(false)
+  // (the chosen key as `active` last said: followed only while active (read once as it wakes, then at each change),
+  // never frame by frame, never while asleep or covered)
+  let chosen_key : signals::Ref[String] = signals::ref_new("")
+  // (woken with a pill already shown: the first measure after it puts the pill there at once, no glide across from
+  // where a choice made while asleep left it)
+  let snap_next : signals::Ref[Bool] = signals::ref_new(false)
+  let current = fn() -> Option[view::View] {
+    for entry in items {
+      if entry.0 == chosen_key.v && entry.1.alive() {
+        return Some(entry.1)
       }
+    }
+    None
+  }
+  let unmeasure = fn() {
+    if has_measured.v {
+      has_measured.v = false
+      last_rect.v = None
+      ready.set(false)
+    }
+  }
+  // (whether the pill is not yet where `item` now stands in the track: so it asks for the frame that puts it there)
+  let moved = fn(item : view::View) -> Bool {
+    // (laid out nowhere or left out of its row keeps its last bounds: never one to move the pill to)
+    if item.shown_nowhere() {
+      return false
+    }
+    match seg_laid_rect(track, item) {
+      Some(r) => !has_measured.v || !seg_same_rect(last_rect.v, r)
+      None => false
+    }
+  }
+  // (told as a layout is placed: the frame after it puts the pill where the chosen button now stands)
+  let ask = fn() { ui::after_drawn_frame(fn() { if awake.v && track.alive() { hostapi::request_frame() } }) }
+  let sync = fn() -> Unit {
+    if !awake.v || !track.alive() || !ind.alive() {
       return
     }
-    let key = signals::untracked(active)
-    let mut found : Option[view::View] = None
-    for entry in items {
-      if entry.0 == key && entry.1.alive() {
-        found = Some(entry.1)
-        break
-      }
-    }
-    match found {
-      None => {
-        if has_measured.v {
-          has_measured.v = false
-          last_rect.v = None
-          ready.set(false)
-        }
-      }
-      Some(item) => {
-        match seg_laid_rect(track, item) {
-          // (not laid out yet: measured on the next frame)
-          None => hostapi::request_frame()
-          Some(rect) => {
-            let key_changed = has_measured.v && last_key.v != key
-            if !key_changed && has_measured.v && seg_same_rect(last_rect.v, rect) {
-              return
-            }
-            let animate = key_changed && !signals::untracked(fn() { ui::reduced_motion() })
-            if animate {
-              let spec = motion::tween_to(duration=comma_tokens::ms_spatial_move, ease=curve(comma_tokens::ease_drawer))
-              way_x.go(ind, rect.x, spec)
-              way_y.go(ind, rect.y, spec)
-              way_w.go(ind, rect.w, spec)
-              way_h.go(ind, rect.h, spec)
-            } else {
-              // (there at once: mount, resize, reflow, reduced motion; the frame that draws it there asked for)
-              way_x.put(rect.x)
-              way_y.put(rect.y)
-              way_w.put(rect.w)
-              way_h.put(rect.h)
-              hostapi::request_frame()
-            }
-            last_key.v = key
-            last_rect.v = Some(rect)
-            has_measured.v = true
-            if !signals::untracked(fn() { ready.get() }) {
-              ready.set(true)
-            }
+    let key = chosen_key.v
+    match current() {
+      None => unmeasure()
+      // (laid out nowhere, left out of its row, of no size or not laid out yet: no pill, and no frame asked for; its
+      // layout, told as it is laid out somewhere again, asks for the one that measures it)
+      Some(item) if item.shown_nowhere() => unmeasure()
+      Some(item) =>
+      match seg_laid_rect(track, item) {
+        None => unmeasure()
+        Some(rect) => {
+          let key_changed = has_measured.v && last_key.v != key
+          let snap = snap_next.v
+          snap_next.v = false
+          if !key_changed && has_measured.v && seg_same_rect(last_rect.v, rect) {
+            return
+          }
+          let animate = !snap && key_changed && !signals::untracked(fn() { ui::reduced_motion() })
+          if animate {
+            let spec = motion::tween_to(duration=comma_tokens::ms_spatial_move, ease=curve(comma_tokens::ease_drawer))
+            way_x.go(ind, rect.x, spec)
+            way_y.go(ind, rect.y, spec)
+            way_w.go(ind, rect.w, spec)
+            way_h.go(ind, rect.h, spec)
+          } else {
+            // (there at once: mount, resize, reflow, reduced motion; the frame that draws it there asked for)
+            way_x.put(rect.x)
+            way_y.put(rect.y)
+            way_w.put(rect.w)
+            way_h.put(rect.h)
+            hostapi::request_frame()
+          }
+          last_key.v = key
+          last_rect.v = Some(rect)
+          has_measured.v = true
+          if !signals::untracked(fn() { ready.get() }) {
+            ready.set(true)
           }
         }
       }
     }
   }
-  hook.v = ui::on_before_frame(sync)
-  let _ = track.owns(fn() {
-    if hook.v >= 0 {
-      ui::remove_before_frame(hook.v)
-      hook.v = -1
+  // (followed only while active: its frame hook let go as it sleeps or is covered, taken again, with one frame to
+  // look again, as it wakes)
+  let _ = track.when_active(while_covered=true, fn() {
+    awake.v = true
+    snap_next.v = has_measured.v
+    // (the choice read as it wakes, then followed: the frame that moves the pill at each change; let go as it sleeps)
+    let stop_choice = track.reacts_while(active, fn(k : String) -> Unit {
+      chosen_key.v = k
+      if awake.v && track.alive() {
+        hostapi::request_frame()
+      }
+    }, at_start=true)
+    let hook = ui::on_before_frame(sync)
+    hostapi::request_frame()
+    fn() {
+      awake.v = false
+      stop_choice()
+      ui::remove_before_frame(hook)
     }
   })
-  // Trigger a frame whenever the active key changes so `sync` runs immediately even if no other reactive prop changed.
-  track.reacts(active, fn(_k : String) -> Unit { hostapi::request_frame() }, at_start=false)
-  track.reacts(fn() { track.laid_size_told() }, fn(_size : Option[(Double, Double)]) {
-    ui::after_drawn_frame(fn() { if track.alive() { hostapi::request_frame() } })
-  }, at_start=false)
-  SegmentedTrack::{ items, ready, indicator: ind }
+  // (the track or the chosen button laid out anew where the pill no longer matches it: mount, resize, a sibling's
+  // reflow, laid out somewhere again; a scroll or a scale on what holds them moves neither in the track, asking none)
+  let _ = track.on_layout(fn(_x, _y, _w, _h) {
+    if awake.v && track.alive() {
+      match current() {
+        // (its button gone, laid out nowhere or left out of its row under a pill still shown: the frame that takes it
+        // away, whether or not that button is told of it itself)
+        None => if has_measured.v { ask() }
+        Some(item) if item.shown_nowhere() => if has_measured.v { ask() }
+        Some(item) if moved(item) => ask()
+        _ => ()
+      }
+    }
+  })
+  // (a registered button: laid out anew where the pill no longer matches it, or laid out nowhere (left out of its row,
+  // put by) under a pill still shown on it, the frame after puts the pill right or takes it away)
+  let follow = fn(k : String, v : view::View) -> () -> Unit {
+    let stop_layout = v.on_layout(fn(_x, _y, _w, _h) {
+      if awake.v && track.alive() && k == chosen_key.v && moved(v) {
+        ask()
+      }
+    })
+    let stop_seen = v.on_visibility(fn(seen, _part) {
+      if !seen && awake.v && track.alive() && k == chosen_key.v && has_measured.v && v.shown_nowhere() {
+        ask()
+      }
+    })
+    // (the chosen button let go under a pill still shown: the frame that takes the pill away)
+    let unown = v.owns_while(fn() {
+      if awake.v && track.alive() && k == chosen_key.v && has_measured.v {
+        ask()
+      }
+    })
+    fn() {
+      unown()
+      stop_layout()
+      stop_seen()
+    }
+  }
+  SegmentedTrack::{ items, ready, indicator: ind, follow, stops: [] }
 }
 
 pub fn segmented_track_decorate(v : view::View, radius~ : Double = comma_tokens::radius_lg, ground? : () -> Int64, dark? : Bool) -> view::View {
@@ -328,7 +417,7 @@ pub fn segmented_control_node[T : Eq](
   // (never index an empty build: a look that did not run leaves a track with nothing registered and no pill)
   match track_ref.v {
     Some(seg) => seg
-    None => SegmentedTrack::{ items: [], ready: signals::signal(false), indicator: group }
+    None => seg_no_pill(group)
   }
 }
 
@@ -402,7 +491,7 @@ pub fn segmented_button_group_node(
   })
   match made.v {
     Some(seg) => seg
-    None => SegmentedTrack::{ items: [], ready: signals::signal(false), indicator: outer }
+    None => seg_no_pill(outer)
   }
 }
 
