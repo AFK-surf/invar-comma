@@ -210,6 +210,7 @@ fn DeckWay::go(self : DeckWay, n : view::View, slot : Int, throw~ : Int = 0) -> 
 // whether it was opened from the keys (no flight then), how the deck follows the picture shown, where the card of a
 // picture is now and which card hides while its picture flies; said as the card is pressed, taken as the lightbox opens)
 struct PreviewLink {
+  owner : view::NodeId
   src : String
   from : (Double, Double, Double, Double)
   at : Double
@@ -219,7 +220,19 @@ struct PreviewLink {
   hide : (String) -> Unit
 }
 
-let preview_link : signals::Ref[Option[PreviewLink]] = signals::ref_new(None)
+let preview_links : Map[Int, PreviewLink] = Map::new()
+
+// Register once per mounted card. A later press in this tree may belong to another node generation.
+fn own_preview(card : view::View) -> Unit {
+  let tree = card.tree_id()
+  let owner = card.id()
+  let _ = card.owns(fn() {
+    match preview_links.get(tree) {
+      Some(link) => if link.owner == owner { preview_links.remove(tree) }
+      None => ()
+    }
+  })
+}
 
 // (a card's picture: the ground `bg-quaternary` while it loads (a bone), the picture over it as it comes, an image
 // glyph in its middle where it failed, the dimmed spinner while it uploads)
@@ -506,7 +519,8 @@ pub fn image_group_node(
     // (a press on card `i` (`v` the card): the preview told where it opens from, the deck brought to it, then `open`)
     let open_card = fn(i : Int, v : view::View) {
       let im = images[i]
-      preview_link.v = Some(PreviewLink::{
+      preview_links[v.tree_id()] = PreviewLink::{
+        owner: v.id(),
         src: im.src,
         from: v.rect(),
         at: v.cause_at(),
@@ -514,7 +528,7 @@ pub fn image_group_node(
         align,
         card: card_of,
         hide: fn(src : String) { flying.set(src) },
-      })
+      }
       align(im.src)
       open(i)
     }
@@ -535,6 +549,7 @@ pub fn image_group_node(
       let im = images[i]
       headless::button(row, fn() { im.alt }, fn(v : view::View) { open_card(i, v) }, fn(c : view::View, _b : headless::Button) -> Unit {
         cards[i].v = Some(c)
+        own_preview(c)
         let single = count == 1
         if single {
           let _ = c.by_room(fn(r : view::View, room : view::Room) {
@@ -607,6 +622,7 @@ pub fn image_group_node(
                     // (the front card: pressed as a button over its face, its press scale its own)
                     let _ = headless::button(holder, fn() { im.alt }, fn(v : view::View) { open_card(i, v) }, fn(c : view::View, _b : headless::Button) -> Unit {
                       cards[i].v = Some(c)
+                      own_preview(c)
                       let _ = c.width(view::Live::Is(Some(image_card_width))).height(view::Live::Is(Some(image_card_width * 4.0 / 3.0))).radius(view::Live::Is(comma_tokens::radius_xl))
                       let _ = c.box(fn(f : view::View) -> Unit { deck_face(f, im, way, fn() { flying.get() == im.src }) })
                       let _ = c.box(fn(m : view::View) -> Unit {
@@ -869,8 +885,9 @@ fn lightbox_body(
     if i >= 0 && i < all.length() { let f = all[i]; Some((sx + f.x, sy + f.y, f.w, f.h)) } else { None }
   }
   // (the link from the card it was opened from, where that is the picture it opens on)
-  let taken = preview_link.v
-  preview_link.v = None
+  let tree = s.tree_id()
+  let taken = preview_links.get(tree)
+  preview_links.remove(tree)
   let link : Option[PreviewLink] = signals::untracked(fn() {
     match taken {
       Some(l) => if l.src == src_at(index.get()) && s.cause_at() - l.at < 100.0 { Some(l) } else { None }

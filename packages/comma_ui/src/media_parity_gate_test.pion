@@ -622,3 +622,93 @@ test "P-82 video: 32:9 in its 21:9 frame, picture in picture and the full window
   debug_assert(near(hole_corner(t, v.2), comma_tokens::radius_xl, by=0.1), "as round as the window: \{hole_corner(t, v.2)}")
   t.dispose()
 }
+
+test "a lightbox in another window cannot claim or discard a pending card flight" {
+  for src in ["photo", "different"] {
+    let images = [group_image("photo", "Photo")]
+    let open = signals::signal(false)
+    let other_open = signals::signal(false)
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let layer = Layer::new()
+      layer_node(root, layer)
+      let _ = root.box(fn(page : view::View) {
+        let _ = page.fill().padding(view::Live::Is((40.0, 40.0, 40.0, 40.0)))
+        let _ = image_group_node(page, images, start=true)
+      })
+      lightbox_node(layer, fn() { images }, open, signals::signal(0))
+    }, w=900.0, h=700.0, theme=ui_theme, platform=0, windows_beside=true)
+    ui::set_window_tree(fn(_wid : Int, _what : String) -> (view::View) -> Unit {
+      fn(root : view::View) {
+        let layer = Layer::new()
+        layer_node(root, layer)
+        let other_images = [group_image(src, "Other")]
+        lightbox_node(layer, fn() { other_images }, other_open, signals::signal(0))
+      }
+    })
+    t.add_image("photo", 1200, 900)
+    t.add_image("different", 1200, 900)
+    t.draw()
+    let other = ui::window_open_here("other")
+    t.run_shown(100.0)
+    let card = rect_of(t, view::Role::Button, "Photo")
+    t.tap(card.0 + card.2 / 2.0, card.1 + card.3 / 2.0)
+    t.in_window(other, fn() { other_open.set(true) })
+    t.draw()
+    t.run_for(32.0)
+    t.in_window(other, fn() {
+      debug_assert(drawn_picture(t, src) is Some(_), "other preview opened")
+    })
+    debug_assert(drawn_picture(t, "photo") is Some(_), "source card stays visible")
+    open.set(true)
+    t.draw()
+    let mut visible = 0
+    for d in t.drawn() {
+      match d.image {
+        Some((k, _, _)) => if k == "photo" && d.alpha > 0.5 && d.image_cover {
+          visible = visible + 1
+          debug_assert(near(d.x, card.0, by=2.0) && near(d.y, card.1, by=2.0) && near(d.w, card.2, by=3.0), "flight starts on this card")
+        }
+        None => ()
+      }
+    }
+    debug_assert(visible == 1, "only the flying image is visible")
+    t.run_for(100.0)
+    match drawn_picture(t, "photo") {
+      Some(d) => debug_assert(d.image_cover && !near(d.w, card.2, by=3.0), "image is flying away from the card")
+      None => abort("missing flight")
+    }
+    t.dispose()
+  }
+}
+
+test "only the owning card releases a pending preview on unmount" {
+  let first = signals::signal(true)
+  let second = signals::signal(true)
+  let mut tree = 0
+  let t = layered(fn(page : view::View, _layer : Layer) {
+    tree = page.tree_id()
+    let add = fn(show : signals::Signal[Bool], name : String) {
+      page.show(fn() { show.get() }, fn(row : view::View) {
+        let _ = image_group_node(row, [group_image(name, name), group_image("spare", "Spare")], start=true)
+      })
+    }
+    add(first, "First")
+    add(second, "Second")
+  })
+  t.draw()
+  for name in ["First", "Second"] {
+    let card = rect_of(t, view::Role::Button, name)
+    t.tap(card.0 + card.2 / 2.0, card.1 + card.3 / 2.0)
+    match preview_links.get(tree) {
+      Some(link) => debug_assert(link.src == name, "last press owns the link")
+      None => abort("missing preview")
+    }
+  }
+  first.set(false)
+  t.draw()
+  debug_assert(preview_links.get(tree) is Some(_), "older card cannot release newer link")
+  second.set(false)
+  t.draw()
+  debug_assert(preview_links.get(tree) is None, "unmounted card releases pending callbacks")
+  t.dispose()
+}
