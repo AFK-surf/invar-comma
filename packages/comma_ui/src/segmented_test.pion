@@ -216,3 +216,279 @@ test "segmented_button_group_node unstretched: kept at its labels' widths in the
   }
   ui::set_motion_chosen(None)
 }
+
+// (three 40-wide segments "a", "b", "c" on a track in `page`, the pill on `chosen`, `active` counted in `reads`; a
+// box above the track in `page` whose height follows `nudge`, moving the track down a point a frame (laid out anew
+// where it is, its size and its segments in it the same) and drawing frames of its own; a box above `page` as high as
+// `shift`, pushing it out of the window; the track laid out nowhere while `hidden`, left out of its row from the third
+// segment on while `narrow`)
+fn seg_idle_tree(
+  covered : signals::Signal[Bool],
+  hidden : signals::Signal[Bool],
+  narrow : signals::Signal[Bool],
+  chosen : signals::Signal[String],
+  reads : signals::Ref[Int],
+  nudge : signals::Signal[Int],
+  shift~ : signals::Signal[Double] = signals::signal(0.0),
+) -> (ui::Tester, SegmentedTrack) {
+  let seg_ref : signals::Ref[Option[SegmentedTrack]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.padding(view::Live::Is((16.0, 16.0, 16.0, 16.0)))
+    let _ = root.box(fn(b : view::View) -> Unit {
+      let _ = b.width(view::Live::Is(Some(10.0))).height(view::Live::By(fn() { Some(4.0 + shift.get()) })).shrink(view::Live::Is(0.0))
+    })
+    let _ = root.covered_box(fn() { covered.get() }, fn(page : view::View) {
+      let _ = page.box(fn(b : view::View) -> Unit {
+        let _ = b.width(view::Live::Is(Some(10.0))).height(view::Live::By(fn() { Some(2.0 + nudge.get().to_double()) }))
+      })
+      let _ = page.box(fn(track : view::View) -> Unit {
+        let _ = track
+        .row(view::Live::Is(true))
+        .gap(view::Live::Is(4.0))
+        .fits(view::Live::Is(true))
+        .width(view::Live::By(fn() { Some(if narrow.get() { 100.0 } else { 160.0 }) }))
+        .laid_nowhere(view::Live::By(fn() { hidden.get() }))
+        let seg = segmented_indicator_node(track, fn() {
+          reads.v = reads.v + 1
+          chosen.get()
+        }, fn() { 8.0 }, fn() { 0xFFFFFFFFL })
+        seg_ref.v = Some(seg)
+        for k in ["a", "b", "c"] {
+          let drop = if k == "c" { 1 } else { 0 }
+          let item = track.box(fn(b : view::View) -> Unit {
+            let _ = b.width(view::Live::Is(Some(40.0))).height(view::Live::Is(Some(28.0))).drops(view::Live::Is(drop))
+          })
+          seg.register(k, item)
+        }
+      })
+    })
+  }, w=400.0, h=200.0)
+  t.run_for(100.0)
+  match seg_ref.v {
+    Some(s) => (t, s)
+    None => abort("no track")
+  }
+}
+
+// (frames drawn for something else, `n` of them: the pill reads no choice and asks for no frame of its own)
+fn seg_quiet_through(t : ui::Tester, nudge : signals::Signal[Int], reads : signals::Ref[Int], n : Int, what : String) -> Unit {
+  let before = reads.v
+  for i in 0..<n {
+    nudge.set(signals::untracked(fn() { nudge.get() }) + 1)
+    t.frame(ms=16.0)
+    debug_assert(reads.v == before, "\{what}, frame \{i}: `active` read \{reads.v - before} times")
+  }
+  debug_assert(!t.frame_requested() && !t.frame_as_host(), "\{what}: no frame of its own")
+  debug_assert(reads.v == before, "\{what}: `active` read \{reads.v - before} times")
+}
+
+test "segmented indicator: covered in a stack it reads no choice and asks no frame; uncovered, the pill follows again" {
+  ui::set_motion_chosen(Some(true))
+  let covered = signals::signal(false)
+  let chosen = signals::signal("b")
+  let reads : signals::Ref[Int] = signals::ref_new(0)
+  let nudge = signals::signal(0)
+  let (t, seg) = seg_idle_tree(covered, signals::signal(false), signals::signal(false), chosen, reads, nudge)
+  debug_assert(seg.is_ready() && seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, "b")), "mounted on b")
+  debug_assert(!t.frame_requested() && !t.frame_as_host(), "mounted and idle")
+  for round in 0..<2 {
+    covered.set(true)
+    t.run_for(100.0)
+    seg_quiet_through(t, nudge, reads, 6, "round \{round}: covered")
+    covered.set(false)
+    t.run_for(100.0)
+    let want = if round == 0 { "b" } else { "c" }
+    debug_assert(seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, want)), "round \{round}: woken on \{want}")
+    debug_assert(!t.frame_requested() && !t.frame_as_host(), "round \{round}: woken and idle")
+    chosen.set(if round == 0 { "c" } else { "a" })
+    t.run_for(100.0)
+    let now = if round == 0 { "c" } else { "a" }
+    debug_assert(seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, now)), "round \{round}: follows to \{now}")
+    debug_assert(!t.frame_requested() && !t.frame_as_host(), "round \{round}: settled and idle")
+  }
+  // (a choice made while covered: there once uncovered)
+  covered.set(true)
+  t.run_for(100.0)
+  chosen.set("b")
+  seg_quiet_through(t, nudge, reads, 4, "covered after a choice")
+  covered.set(false)
+  t.run_for(100.0)
+  debug_assert(seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, "b")), "the choice made while covered, shown once uncovered")
+  t.dispose()
+  ui::set_motion_chosen(None)
+}
+
+test "segmented indicator: laid out nowhere it reads no choice and asks no frame; laid out again, the pill lands on its segment" {
+  ui::set_motion_chosen(Some(true))
+  let hidden = signals::signal(true)
+  let chosen = signals::signal("b")
+  let reads : signals::Ref[Int] = signals::ref_new(0)
+  let nudge = signals::signal(0)
+  let (t, seg) = seg_idle_tree(signals::signal(false), hidden, signals::signal(false), chosen, reads, nudge)
+  debug_assert(!seg.is_ready() && !t.frame_requested() && !t.frame_as_host(), "made laid out nowhere: no pill, idle")
+  seg_quiet_through(t, nudge, reads, 6, "made laid out nowhere")
+  for round in 0..<3 {
+    hidden.set(false)
+    t.run_for(100.0)
+    debug_assert(seg.is_ready() && seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, "b")), "round \{round}: laid out, on b")
+    debug_assert(!t.frame_requested() && !t.frame_as_host(), "round \{round}: laid out and idle")
+    hidden.set(true)
+    t.run_for(100.0)
+    seg_quiet_through(t, nudge, reads, 6, "round \{round}: laid out nowhere")
+  }
+  t.dispose()
+  ui::set_motion_chosen(None)
+}
+
+test "segmented indicator: its segment left out of a narrow row asks no frame; given the room again, the pill lands on it" {
+  ui::set_motion_chosen(Some(true))
+  let narrow = signals::signal(true)
+  let chosen = signals::signal("c")
+  let reads : signals::Ref[Int] = signals::ref_new(0)
+  let nudge = signals::signal(0)
+  let (t, seg) = seg_idle_tree(signals::signal(false), signals::signal(false), narrow, chosen, reads, nudge)
+  debug_assert(!seg.is_ready() && !t.frame_requested() && !t.frame_as_host(), "made left out: no pill, idle")
+  seg_quiet_through(t, nudge, reads, 6, "made left out")
+  for round in 0..<3 {
+    narrow.set(false)
+    t.run_for(100.0)
+    debug_assert(seg.is_ready() && seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, "c")), "round \{round}: given room, on c")
+    debug_assert(!t.frame_requested() && !t.frame_as_host(), "round \{round}: given room and idle")
+    narrow.set(true)
+    t.run_for(100.0)
+    debug_assert(!seg.is_ready(), "round \{round}: left out, no pill")
+    seg_quiet_through(t, nudge, reads, 6, "round \{round}: left out")
+  }
+  t.dispose()
+  ui::set_motion_chosen(None)
+}
+
+test "segmented indicator: siblings swapped round it at the same total width move the pill with its segment, then it sleeps" {
+  ui::set_motion_chosen(Some(true))
+  let keys = signals::signal(["a", "bb", "ccc"])
+  let chosen = signals::signal("bb")
+  let (t, seg) = seg_keyed_tree(keys, chosen)
+  t.run_for(100.0)
+  let before = seg.indicator_view().placed_now()
+  debug_assert(seg_near(before, seg_item_of(seg, "bb")) && !t.frame_requested() && !t.frame_as_host(), "on bb, idle")
+  keys.set(["ccc", "bb", "a"])
+  t.run_for(100.0)
+  let after = seg.indicator_view().placed_now()
+  debug_assert(after.0 > before.0 + 10.0, "bb moved right with its wider sibling before it: \{seg_show(before)} -> \{seg_show(after)}")
+  debug_assert(seg_near(after, seg_item_of(seg, "bb")), "the pill on bb: \{seg_show(after)} vs \{seg_show(seg_item_of(seg, "bb"))}")
+  debug_assert(!t.frame_requested() && !t.frame_as_host(), "moved and idle")
+  t.dispose()
+  ui::set_motion_chosen(None)
+}
+
+test "segmented indicator: made covered it never reads the choice, nor as it changes while covered; uncovered, read once and on it" {
+  ui::set_motion_chosen(Some(true))
+  let covered = signals::signal(true)
+  let chosen = signals::signal("b")
+  let reads : signals::Ref[Int] = signals::ref_new(0)
+  let nudge = signals::signal(0)
+  let (t, seg) = seg_idle_tree(covered, signals::signal(false), signals::signal(false), chosen, reads, nudge)
+  debug_assert(reads.v == 0, "made covered: `active` read \{reads.v} times")
+  debug_assert(!seg.is_ready() && !t.frame_requested() && !t.frame_as_host(), "made covered: no pill, idle")
+  let before = reads.v
+  chosen.set("c")
+  t.run_for(100.0)
+  debug_assert(reads.v == before, "a choice made while covered: `active` read \{reads.v - before} times")
+  seg_quiet_through(t, nudge, reads, 6, "made covered")
+  covered.set(false)
+  t.run_for(100.0)
+  debug_assert(reads.v == 1, "uncovered: `active` read \{reads.v} times, not once")
+  debug_assert(seg.is_ready() && seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, "c")), "uncovered, on c")
+  debug_assert(!t.frame_requested() && !t.frame_as_host(), "uncovered and idle")
+  t.dispose()
+  // (made in sight: `active` read once to mount, not again frame by frame)
+  let reads2 : signals::Ref[Int] = signals::ref_new(0)
+  let nudge2 = signals::signal(0)
+  let (t2, seg2) = seg_idle_tree(signals::signal(false), signals::signal(false), signals::signal(false), signals::signal("a"), reads2, nudge2)
+  debug_assert(seg2.is_ready() && reads2.v == 1, "made in sight: `active` read \{reads2.v} times, not once")
+  seg_quiet_through(t2, nudge2, reads2, 6, "made in sight")
+  t2.dispose()
+  ui::set_motion_chosen(None)
+}
+
+test "segmented indicator: its segment left out of a narrow row as the track moves frame by frame asks no frame" {
+  ui::set_motion_chosen(Some(true))
+  let narrow = signals::signal(false)
+  let chosen = signals::signal("c")
+  let reads : signals::Ref[Int] = signals::ref_new(0)
+  let nudge = signals::signal(0)
+  let (t, seg) = seg_idle_tree(signals::signal(false), signals::signal(false), narrow, chosen, reads, nudge)
+  debug_assert(seg.is_ready(), "on c")
+  narrow.set(true)
+  t.run_for(100.0)
+  debug_assert(!seg.is_ready(), "left out: no pill")
+  let (_, y0, _, _) = seg.indicator_view().placed_window_base_now()
+  nudge.set(1)
+  t.frame(ms=16.0)
+  let (_, y1, _, _) = seg.indicator_view().placed_window_base_now()
+  debug_assert((y1 - y0).abs() > 0.5, "the track moved: \{y0} -> \{y1}")
+  t.run_for(50.0)
+  seg_quiet_through(t, nudge, reads, 8, "left out, the track moving")
+  t.dispose()
+  ui::set_motion_chosen(None)
+}
+
+test "segmented indicator: its segment left out of its row while out of the window, or let go, takes the pill away" {
+  ui::set_motion_chosen(Some(true))
+  let narrow = signals::signal(false)
+  let shift = signals::signal(0.0)
+  let reads : signals::Ref[Int] = signals::ref_new(0)
+  let nudge = signals::signal(0)
+  let (t, seg) = seg_idle_tree(signals::signal(false), signals::signal(false), narrow, signals::signal("c"), reads, nudge, shift~)
+  debug_assert(seg.is_ready(), "on c")
+  shift.set(400.0)
+  t.run_for(100.0)
+  narrow.set(true)
+  t.run_for(100.0)
+  debug_assert(!seg.is_ready(), "left out while out of the window: the pill taken away then, not as it is next drawn")
+  debug_assert(!t.frame_requested() && !t.frame_as_host(), "left out out of the window and idle")
+  shift.set(0.0)
+  t.run_for(100.0)
+  debug_assert(!seg.is_ready(), "left out while out of the window, back in it: no pill left behind")
+  debug_assert(!t.frame_requested() && !t.frame_as_host(), "back and idle")
+  t.dispose()
+  // (the chosen segment let go, the choice left as it was)
+  let keys = signals::signal(["a", "bb", "ccc"])
+  let (t2, seg2) = seg_keyed_tree(keys, signals::signal("ccc"))
+  t2.run_for(100.0)
+  debug_assert(seg2.is_ready(), "on ccc")
+  keys.set(["a", "bb"])
+  t2.run_for(100.0)
+  debug_assert(!seg2.is_ready(), "ccc let go: no pill left behind")
+  debug_assert(!t2.frame_requested() && !t2.frame_as_host(), "let go and idle")
+  t2.dispose()
+  ui::set_motion_chosen(None)
+}
+
+test "segmented indicator: a choice made while covered is shown at once as it is uncovered, with motion on: no glide across" {
+  ui::set_motion_chosen(Some(false))
+  let covered = signals::signal(false)
+  let chosen = signals::signal("a")
+  let reads : signals::Ref[Int] = signals::ref_new(0)
+  let (t, seg) = seg_idle_tree(covered, signals::signal(false), signals::signal(false), chosen, reads, signals::signal(0))
+  debug_assert(seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, "a")), "on a")
+  covered.set(true)
+  t.run_for(100.0)
+  chosen.set("c")
+  t.run_for(100.0)
+  covered.set(false)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let got = seg.indicator_view().placed_now()
+  debug_assert(seg_near(got, seg_item_of(seg, "c")), "uncovered: at once on c \{seg_show(got)} vs \{seg_show(seg_item_of(seg, "c"))}")
+  // (a choice made in sight after that still glides)
+  chosen.set("a")
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let mid = seg.indicator_view().placed_now()
+  debug_assert(!seg_near(mid, seg_item_of(seg, "a")), "a choice in sight glides: \{seg_show(mid)}")
+  t.run_for(600.0)
+  debug_assert(seg_near(seg.indicator_view().placed_now(), seg_item_of(seg, "a")), "glided to a")
+  t.dispose()
+  ui::set_motion_chosen(None)
+}
