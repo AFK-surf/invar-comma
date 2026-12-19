@@ -205,8 +205,27 @@ pub fn check_node(
 
 ///|
 /// RadioBase's look in `b`: a `size-4 rounded-full` circle like the checkbox's box, `bg-brand-solid` while on with a
-/// white `size-1.5` dot coming from scale 0 over press-recoil.
-pub fn radio_look(b : view::View, on : () -> Bool, disabled : () -> Bool) -> Unit {
+/// white `size-1.5` dot coming from scale 0 over press-recoil. `checked_ground` and `checked_ink`: the circle's ground
+/// and its dot while on in place of the brand's and white.
+pub fn radio_look(
+  b : view::View,
+  on : () -> Bool,
+  disabled : () -> Bool,
+  checked_ground~ : () -> Int64 = fn() { colors().bg_brand_solid },
+  checked_ink~ : () -> Int64 = fn() { colors().text_white },
+) -> Unit {
+  radio_look_in(b, on, disabled, checked_ground, checked_ink, None)
+}
+
+// (`ring`: the owner whose keyboard focus draws its ring round the circle itself, and the ring's colour)
+fn radio_look_in(
+  b : view::View,
+  on : () -> Bool,
+  disabled : () -> Bool,
+  checked_ground : () -> Int64,
+  checked_ink : () -> Int64,
+  ring : Option[(view::View, () -> Int64)],
+) -> Unit {
   let side = tw(4.0)
   let fill = eased_by(b, on, comma_tokens::ms_feedback_in, comma_tokens::ease_smooth_out)
   let dot = eased_by(b, on, comma_tokens::ms_press_recoil, comma_tokens::ease_press_recoil)
@@ -222,7 +241,7 @@ pub fn radio_look(b : view::View, on : () -> Bool, disabled : () -> Bool) -> Uni
       fn() { side / 2.0 },
       fn() {
         let c = colors()
-        if disabled() { c.bg_disabled } else { mix(c.bg_brand_solid, fill.shown(x), c.main_panel_bg) }
+        if disabled() { c.bg_disabled } else { mix(checked_ground(), fill.shown(x), c.main_panel_bg) }
       },
       edge=fn() {
         let c = colors()
@@ -238,19 +257,41 @@ pub fn radio_look(b : view::View, on : () -> Bool, disabled : () -> Bool) -> Uni
       .scale(view::Live::By(fn() { dot.shown(d) }))
       .ground(view::Live::By(fn() {
         let c = colors()
-        alpha(if disabled() { c.fg_disabled } else { c.text_white }, dot.shown(d))
+        alpha(if disabled() { c.fg_disabled } else { checked_ink() }, dot.shown(d))
       }))
     })
+    match ring {
+      Some((owner, ink)) => {
+        let _ = x.ring(.By(fn() { if owner.focus_shown() { (focus_ring_width(), 0.0, ink()) } else { (0.0, 0.0, 0L) } }))
+      }
+      None => ()
+    }
   })
 }
 
 ///|
 /// Comma's lone radio in `parent`, on while `on` says; pressed, `pick` is called. Read out a radio named `label`.
-pub fn radio_node(parent : view::View, on : () -> Bool, pick : () -> Unit, label : () -> String, disabled~ : () -> Bool = fn() { false }) -> view::View {
+/// `checked_ground` and `checked_ink`: its circle and dot while on; `focus_ink`: its focus ring's colour;
+/// `ring_on_circle`: the focus ring round the 16pt circle rather than round the whole of `parent`'s choice.
+pub fn radio_node(
+  parent : view::View,
+  on : () -> Bool,
+  pick : () -> Unit,
+  label : () -> String,
+  disabled~ : () -> Bool = fn() { false },
+  checked_ground~ : () -> Int64 = fn() { colors().bg_brand_solid },
+  checked_ink~ : () -> Int64 = fn() { colors().text_white },
+  focus_ink~ : () -> Int64 = fn() { focus_ink_brand() },
+  ring_on_circle~ : Bool = false,
+) -> view::View {
   headless::choice(parent, headless::ChoiceKind::Radio, label, on, fn(_v : view::View) { pick() }, disabled=disabled, fn(b : view::View, _c : headless::Choice) -> Unit {
     let _ = b.cursor(view::Live::By(fn() { interactive_cursor(disabled~) }))
-    radio_look(b, on, disabled)
-    ring_node(b)
+    if ring_on_circle {
+      radio_look_in(b, on, disabled, checked_ground, checked_ink, Some((b, focus_ink)))
+    } else {
+      radio_look_in(b, on, disabled, checked_ground, checked_ink, None)
+      ring_node(b, ink=focus_ink())
+    }
   })
 }
 
