@@ -599,3 +599,46 @@ test "checkbox and toggle: a caller's neutral checked ground, check and knob ink
     t.dispose()
   }
 }
+
+test "radio: a caller's neutral checked ground, dot and focus ring, round the circle or round the row" {
+  for dark in [false, true] {
+    let ground = if dark { 0xF4F4F5FFL } else { 0x18191BFFL }
+    let dot = if dark { 0x18191BFFL } else { 0xFAFAFAFFL }
+    let ring = 0x71717A66L
+    let t = case(fn(p : view::View) {
+      let neutral = radio_node(p, fn() { true }, fn() { () }, fn() { "Neutral radio" }, checked_ground=fn() { ground }, checked_ink=fn() { dot }, focus_ink=fn() { ring }, ring_on_circle=true)
+      let _ = neutral.row(.Is(true)).gap(.Is(8.0)).width(.Is(Some(200.0))).height(.Is(Some(36.0))).lines_up(.Is(Some(view::Along::Middle)))
+      let brand = radio_node(p, fn() { true }, fn() { () }, fn() { "Brand radio" })
+      let _ = brand.row(.Is(true)).gap(.Is(8.0)).width(.Is(Some(200.0))).height(.Is(Some(36.0))).lines_up(.Is(Some(view::Along::Middle)))
+    }, dark~)
+    t.run_shown(600.0)
+    let c = colors()
+    let nr = rect_of(t, view::Role::Radio, "Neutral radio")
+    debug_assert(drawn_in(t, nr, fn(d) { d.ground == ground }) is Some(_), "the caller's checked ground")
+    debug_assert(drawn_in(t, nr, fn(d) { d.ground == dot }) is Some(_), "the caller's dot")
+    debug_assert(drawn_in(t, nr, fn(d) { d.ground == c.bg_brand_solid }) is None, "none of the brand's ground")
+    let br = rect_of(t, view::Role::Radio, "Brand radio")
+    debug_assert(drawn_in(t, br, fn(d) { d.ground == c.bg_brand_solid }) is Some(_), "unset: the brand's checked ground")
+    debug_assert(drawn_in(t, br, fn(d) { d.ground == c.text_white }) is Some(_), "unset: a white dot")
+    t.tab()
+    t.run_shown(50.0)
+    match drawn_in(t, nr, fn(d) { d.ring.0 > 0.0 }) {
+      Some(d) => {
+        debug_assert(d.ring.2 == ring, "the focus ring in the caller's ink")
+        debug_assert((d.w - 16.0).abs() < 0.01 && (d.h - 16.0).abs() < 0.01, "the ring round the 16pt circle: \{d.w}×\{d.h}")
+      }
+      None => debug_assert(false, "a focus ring round the neutral radio")
+    }
+    t.tab()
+    t.run_shown(50.0)
+    debug_assert(drawn_in(t, nr, fn(d) { d.ring.0 > 0.0 }) is None, "the circle's ring goes with the focus")
+    let mut row_ring = false
+    for d in t.drawn() {
+      if d.ring.0 > 0.0 && d.ring.2 == focus_ink_brand() && (d.w - 200.0).abs() < 0.01 {
+        row_ring = true
+      }
+    }
+    debug_assert(row_ring, "unset: the brand ring round the whole choice")
+    t.dispose()
+  }
+}
