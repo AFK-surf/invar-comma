@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # Pion toolchain for both CI platforms.
-  PION_SHA: 3ce68b25c38f0c548c39889f92d0801c31f6e098
+  PION_SHA: b50e85852ecb57100de0e6ab2409bd8c8ebbb797
 
 jobs:
   linux:
@@ -232,8 +232,8 @@ jobs:
   # Org-wide static CI policy gate (pinned linter, 3-minute ceiling, no pull-request cache saves).
   ci-policy:
     name: CI policy
-    uses: AFK-surf/pion/.github/workflows/reusable-ci-policy.yml@3ce68b25c38f0c548c39889f92d0801c31f6e098
+    uses: AFK-surf/pion/.github/workflows/reusable-ci-policy.yml@b50e85852ecb57100de0e6ab2409bd8c8ebbb797
     with:
-      policy-ref: 3ce68b25c38f0c548c39889f92d0801c31f6e098
+      policy-ref: b50e85852ecb57100de0e6ab2409bd8c8ebbb797
       forbid-pr-cache-save: true
       max-timeout: 3
