@@ -297,6 +297,7 @@ pub fn words_in(role : comma_tokens::TypeRole, weight~ : Int = comma_tokens::wei
     max_lines,
     tabular: None,
     diagonal_fractions: false,
+    pretty: false,
   }
 }
 
