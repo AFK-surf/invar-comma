@@ -27,7 +27,7 @@ policy="${PION_CI_POLICY:-}"
 if [[ -z "$policy" ]]; then
   policy="$work/check-ci-policy.sh"
   if ! curl -fsSL --connect-timeout 4 --max-time 12 \
-    https://raw.githubusercontent.com/AFK-surf/pion/b50e85852ecb57100de0e6ab2409bd8c8ebbb797/scripts/check-ci-policy.sh -o "$policy"; then
+    https://raw.githubusercontent.com/AFK-surf/pion/bd95f04ff3d3b18c559818f0c5d970dbc53e2a5b/scripts/check-ci-policy.sh -o "$policy"; then
     echo "CI policy unavailable. Set PION_CI_POLICY to run it offline." >&2
     exit 0
   fi
